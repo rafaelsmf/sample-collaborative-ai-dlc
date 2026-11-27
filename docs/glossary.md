@@ -4,7 +4,7 @@
 
 The terms the application and these docs use for the AI-DLC method, building blocks, versions and access. Each entry links to the page that explains it.
 
-The localization line says how a term is meant to be treated when the interface is shown in another language: "kept as a method term" means the English term stays, and "translated" means it has a label of its own, given in pt-BR when one is proposed. The application itself is not localized yet.
+The localization line says how a term is meant to be treated when the interface is shown in another language: "kept as a method term" means the English term stays, and "translated" means it has a label of its own, given in pt-BR when one is proposed. The application itself is not localized yet, and these values and labels are provisional.
 
 ## Work and method
 
@@ -124,7 +124,7 @@ Other languages: translated (pt-BR: Fluxo de trabalho). [Read more](concepts/wor
 
 ### AI-DLC release
 
-A version of the AI-DLC methodology, imported from the upstream methodology repository or from a custom fork and identified by its source commit and importer revision. Its catalog is stored as immutable objects. Each platform version supports a fixed set of official releases; the New Intent form lists the selectable ones as AI-DLC version.
+A version of the AI-DLC methodology, imported from the upstream methodology repository or from a custom fork and identified by its source commit and importer revision. Its catalog is stored as immutable objects. A platform build recognizes an allowlist of official releases pinned to exact upstream commits, and the New Intent form lists the selectable ones as AI-DLC version.
 
 Also called: AI-DLC version.
 
@@ -140,7 +140,7 @@ Other languages: translated (pt-BR: Fixação de versão). [Read more](concepts/
 
 ### Platform version
 
-The version of this product: the root package version, a strict SemVer number released as a vX.Y.Z tag, which the installer selects and updates to. The status bar and the installer write it as AI-DLC v<version>, but it is not an AI-DLC release.
+The version of this product: the root package version, a strict SemVer number released as a vX.Y.Z tag, which the installer selects and updates to. The status bar and the installer write it as `AI-DLC v<version>`, but it is not an AI-DLC release.
 
 Other languages: translated (pt-BR: Versão da plataforma). [Read more](getting-started/setup.md#managed-installation).
 
