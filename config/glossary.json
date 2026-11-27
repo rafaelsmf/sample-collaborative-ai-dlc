@@ -156,7 +156,7 @@
       "id": "platform-version",
       "term": "Platform version",
       "group": "versions",
-      "definition": "The version of this product: the root package version, a strict SemVer number released as a vX.Y.Z tag, which the installer selects and updates to. The status bar and the installer write it as AI-DLC v<version>, but it is not an AI-DLC release.",
+      "definition": "The version of this product: the root package version, a strict SemVer number released as a vX.Y.Z tag, which the installer selects and updates to. The status bar and the installer write it as `AI-DLC v<version>`, but it is not an AI-DLC release.",
       "docs": "getting-started/setup.md#managed-installation",
       "localization": "translate",
       "ptBR": "Versão da plataforma"
@@ -166,7 +166,7 @@
       "term": "AI-DLC release",
       "group": "versions",
       "aliases": ["AI-DLC version"],
-      "definition": "A version of the AI-DLC methodology, imported from the upstream methodology repository or from a custom fork and identified by its source commit and importer revision. Its catalog is stored as immutable objects. Each platform version supports a fixed set of official releases; the New Intent form lists the selectable ones as AI-DLC version.",
+      "definition": "A version of the AI-DLC methodology, imported from the upstream methodology repository or from a custom fork and identified by its source commit and importer revision. Its catalog is stored as immutable objects. A platform build recognizes an allowlist of official releases pinned to exact upstream commits, and the New Intent form lists the selectable ones as AI-DLC version.",
       "docs": "concepts/aidlc-release-compatibility.md#release-contract",
       "localization": "keep"
     },

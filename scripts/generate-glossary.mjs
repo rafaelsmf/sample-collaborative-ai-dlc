@@ -47,7 +47,8 @@ export function renderGlossary(glossary) {
     '',
     'The localization line says how a term is meant to be treated when the interface is shown in another language: ' +
       '"kept as a method term" means the English term stays, and "translated" means it has a label of its own, ' +
-      'given in pt-BR when one is proposed. The application itself is not localized yet.',
+      'given in pt-BR when one is proposed. The application itself is not localized yet, and these values and ' +
+      'labels are provisional.',
     '',
   ];
   for (const group of glossary.groups) {
