@@ -3,6 +3,9 @@
 //
 //   node scripts/generate-glossary.mjs           write the page
 //   node scripts/generate-glossary.mjs --check   fail when the page is stale
+//   --source <file>                              read another glossary file
+//
+// The data is validated first; invalid data exits with status 1 and writes nothing.
 //
 // config/glossary.json is the single source of the term definitions; edit it and
 // regenerate instead of editing the page. A unit test fails when they differ.
@@ -24,6 +27,103 @@ const LOCALIZATION = {
 };
 
 export const LOCALIZATION_VALUES = Object.keys(LOCALIZATION);
+
+const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const DOCS_PATTERN = /^[\w./-]+\.md(#[\w-]+)?$/;
+const CODE_SPAN = /`[^`]*`/g;
+const RAW_TAG = /<[/!A-Za-z]/;
+
+const fail = (where, message) => {
+  throw new Error(`glossary ${where}: ${message}`);
+};
+const isText = (value) => typeof value === 'string' && value.trim() !== '';
+
+/**
+ * Throws an Error whose message names the offending entry when the glossary data
+ * cannot be rendered into a correct page. Called by the generator and by the test.
+ */
+export function validateGlossary(glossary) {
+  if (!glossary || typeof glossary !== 'object' || Array.isArray(glossary)) {
+    fail('data', 'the top level must be an object with "groups" and "terms"');
+  }
+  if (!Array.isArray(glossary.groups) || glossary.groups.length === 0) {
+    fail('data', '"groups" must be a non-empty array');
+  }
+  if (!Array.isArray(glossary.terms) || glossary.terms.length === 0) {
+    fail('data', '"terms" must be a non-empty array');
+  }
+
+  const groupIds = new Set();
+  for (const group of glossary.groups) {
+    const where = `group "${group?.id}"`;
+    if (!group || !isText(group.id) || !ID_PATTERN.test(group.id)) {
+      fail(where, 'needs a lowercase kebab-case "id"');
+    }
+    if (!isText(group.title) || /[\r\n]/.test(group.title)) {
+      fail(where, '"title" must be a non-empty single line');
+    }
+    if (groupIds.has(group.id)) fail(where, 'duplicate group id');
+    groupIds.add(group.id);
+  }
+
+  const names = new Map();
+  const ids = new Set();
+  const claim = (where, name) => {
+    const key = name.trim().toLowerCase();
+    if (names.has(key)) fail(where, `"${name}" is already used by "${names.get(key)}"`);
+    names.set(key, where);
+  };
+  const checkText = (where, field, value) => {
+    if (/[\r\n]/.test(value)) fail(where, `"${field}" must not contain a newline`);
+    if (field !== 'ptBR' && /\|/.test(value)) fail(where, `"${field}" must not contain "|"`);
+    if (field !== 'ptBR' && /^\s*#/.test(value)) fail(where, `"${field}" must not start with "#"`);
+    if (RAW_TAG.test(value.replace(CODE_SPAN, ''))) {
+      fail(where, `"${field}" has a raw <...> outside a code span, which HTML would hide`);
+    }
+  };
+
+  for (const entry of glossary.terms) {
+    const where = `term "${entry?.id ?? entry?.term}"`;
+    if (!entry || typeof entry !== 'object') fail(where, 'must be an object');
+    for (const field of ['id', 'term', 'definition', 'docs']) {
+      if (!isText(entry[field])) fail(where, `"${field}" must be a non-empty string`);
+    }
+    if (!ID_PATTERN.test(entry.id)) fail(where, '"id" must be lowercase kebab-case');
+    if (ids.has(entry.id)) fail(where, 'duplicate id');
+    ids.add(entry.id);
+    if (!groupIds.has(entry.group)) fail(where, `unknown group "${entry.group}"`);
+    if (!LOCALIZATION_VALUES.includes(entry.localization)) {
+      fail(where, `"localization" must be one of ${LOCALIZATION_VALUES.join(', ')}`);
+    }
+    if (entry.localization === 'translate' && !isText(entry.ptBR)) {
+      fail(where, 'a translated term needs a "ptBR" label');
+    }
+    if (entry.ptBR !== undefined && !isText(entry.ptBR)) {
+      fail(where, '"ptBR" must be a non-empty string when present');
+    }
+    if (entry.aliases !== undefined) {
+      if (!Array.isArray(entry.aliases) || !entry.aliases.every(isText)) {
+        fail(where, '"aliases" must be an array of non-empty strings');
+      }
+    }
+    if (!DOCS_PATTERN.test(entry.docs)) {
+      fail(where, '"docs" must be a docs-relative .md path with an optional #anchor');
+    }
+    for (const field of ['term', 'definition', 'ptBR']) {
+      if (entry[field] !== undefined) checkText(where, field, entry[field]);
+    }
+    for (const alias of entry.aliases ?? []) checkText(where, 'aliases', alias);
+    claim(where, entry.term);
+    for (const alias of entry.aliases ?? []) claim(where, alias);
+  }
+
+  for (const group of glossary.groups) {
+    if (!glossary.terms.some((entry) => entry.group === group.id)) {
+      fail(`group "${group.id}"`, 'has no terms');
+    }
+  }
+  return glossary;
+}
 
 const byTerm = (a, b) => a.term.localeCompare(b.term, 'en');
 
@@ -65,11 +165,19 @@ export function loadGlossary(file = GLOSSARY_SOURCE) {
 }
 
 function main(argv) {
-  const expected = renderGlossary(loadGlossary());
+  let expected;
+  try {
+    const sourceIndex = argv.indexOf('--source');
+    const source = sourceIndex === -1 ? GLOSSARY_SOURCE : resolve(argv[sourceIndex + 1] ?? '');
+    expected = renderGlossary(validateGlossary(loadGlossary(source)));
+  } catch (error) {
+    console.error(error.message);
+    return 1;
+  }
   if (argv.includes('--check')) {
     let current = '';
     try {
-      current = readFileSync(GLOSSARY_PAGE, 'utf8');
+      current = readFileSync(GLOSSARY_PAGE, 'utf8').replace(/\r\n/g, '\n');
     } catch {
       // A missing page is reported as stale below.
     }
