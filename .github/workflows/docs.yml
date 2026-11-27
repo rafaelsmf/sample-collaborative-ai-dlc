@@ -8,6 +8,7 @@ on:
       - 'docs/**'
       - 'zensical.toml'
       - 'pyproject.toml'
+      - 'package.json'
   workflow_dispatch:
 
 permissions:
@@ -38,6 +39,15 @@ jobs:
 
       - name: Build documentation
         run: uv run zensical build
+
+      # The version banner (docs/javascripts/docs-version-banner.js) compares
+      # the visitor's installed version with this one: the root package version
+      # of the commit being published.
+      - name: Record the documented version
+        run: |
+          indexes="$(find docs -mindepth 2 -name index.md -exec dirname {} \; | sed 's|^docs/||' | jq -R . | jq -sc .)"
+          jq -n --arg version "$(jq -r .version package.json)" --argjson indexPages "$indexes" \
+            '{version: $version, indexPages: $indexPages}' > site/version.json
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
