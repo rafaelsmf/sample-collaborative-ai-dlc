@@ -111,3 +111,14 @@ describe('glossary source', () => {
     },
   );
 });
+
+describe('glossary discoverability', () => {
+  it('is in the docs navigation', () => {
+    const config = readFileSync(resolve(docsRoot, '../zensical.toml'), 'utf8');
+    expect(config).toMatch(/\{\s*"Glossary"\s*=\s*"glossary\.md"\s*\}/);
+  });
+
+  it('is linked from the docs home page', () => {
+    expect(readFileSync(resolve(docsRoot, 'index.md'), 'utf8')).toContain('](glossary.md)');
+  });
+});
