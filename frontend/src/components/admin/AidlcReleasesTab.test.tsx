@@ -35,6 +35,7 @@ vi.mock('@/services/aidlcReleases', async (importOriginal) => {
 
 import { MemoryRouter } from 'react-router';
 import { ApiError } from '@/services/api';
+import { docsUrl } from '@/lib/docsUrl';
 import { AidlcReleasesTab, isValidCustomSource } from './AidlcReleasesTab';
 
 const release = (over: Record<string, unknown> = {}) => ({
@@ -704,7 +705,13 @@ describe('AidlcReleasesTab', () => {
 
     expect(await screen.findByText('How a profile becomes published')).toBeInTheDocument();
     expect(screen.getByText(/"importRelease":true,"profile":"aidlc-1\.2\.0"/)).toBeInTheDocument();
-    expect(screen.getByText(/docs\/concepts\/aidlc-release-compatibility\.md/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /aidlc-release-compatibility\.md/ })).toHaveAttribute(
+      'href',
+      docsUrl('concepts/aidlc-release-compatibility'),
+    );
+    expect(docsUrl('concepts/aidlc-release-compatibility')).toBe(
+      `https://aws-samples.github.io/sample-collaborative-ai-dlc/concepts/aidlc-release-compatibility/?v=${import.meta.env.VITE_APP_VERSION}`,
+    );
 
     // Direct userEvent API (no setup()) — setup() would replace the clipboard
     // stub installed above with testing-library's own.
