@@ -5,6 +5,7 @@ repo_url = "https://github.com/aws-samples/sample-collaborative-ai-dlc"
 repo_name = "aws-samples/sample-collaborative-ai-dlc"
 edit_uri = "edit/main/docs/"
 extra_css = ["stylesheets/aws-services.css"]
+extra_javascript = [{ path = "javascripts/docs-version-banner.js", type = "module" }]
 
 nav = [
   { "Home" = "index.md" },
