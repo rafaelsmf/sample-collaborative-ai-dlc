@@ -17,6 +17,7 @@ vi.mock('@/services/codecommit', async (importOriginal) => {
 
 import { CodeCommitSourceControlCard } from './CodeCommitSourceControlCard';
 import { ApiError } from '@/services/api';
+import { docsUrl } from '@/lib/docsUrl';
 
 const EXTERNAL_ID = 'aidlc:0f8fad5b-d9cb-469f-a165-70867728950e';
 const ROLE = 'arn:aws:iam::123456789012:role/aidlc-codecommit';
@@ -217,6 +218,22 @@ describe('CodeCommitSourceControlCard', () => {
     expect(screen.getByTestId('codecommit-trust-policy')).toHaveTextContent(EXTERNAL_ID);
     // One toggle only: no separate "Setup guide" button next to Change.
     expect(screen.getAllByRole('button', { name: /setup guide/i })).toHaveLength(1);
+  });
+
+  it('the tag-policy step links to the docs site with the installed version', async () => {
+    getConfig.mockResolvedValue(baseConfig({ roleArn: ROLE, region: 'eu-west-1' }));
+    const user = userEvent.setup();
+    render(<CodeCommitSourceControlCard />);
+
+    await user.click(await screen.findByRole('button', { name: 'Setup guide' }));
+
+    expect(screen.getByRole('link', { name: 'setup guide' })).toHaveAttribute(
+      'href',
+      docsUrl('getting-started/setup', 'codecommit-code-host'),
+    );
+    expect(docsUrl('getting-started/setup', 'codecommit-code-host')).toContain(
+      `?v=${import.meta.env.VITE_APP_VERSION}#codecommit-code-host`,
+    );
   });
 
   it('a non-admin (403) sees an error, never the principals or external id', async () => {

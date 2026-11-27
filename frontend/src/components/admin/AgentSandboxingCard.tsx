@@ -7,6 +7,7 @@ import { SettingsCard } from '@/components/settings/SettingsCard';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
+import { docsUrl } from '@/lib/docsUrl';
 
 // With a Bedrock gateway, a Claude Code run that uses a key calls only the gateway.
 const harnessDomains = (region: string, gatewayHost: string | null) => [
@@ -410,7 +411,10 @@ export function AgentSandboxingCard() {
                     remote MCP servers (e.g. <code>aws-mcp.eu-central-1.api.aws</code>), …
                   </p>
                   <a
-                    href="https://aws-samples.github.io/sample-collaborative-ai-dlc/using-the-platform/agent-sandboxing/#domains-for-each-harness"
+                    href={docsUrl(
+                      'using-the-platform/agent-sandboxing',
+                      'domains-for-each-harness',
+                    )}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 hover:text-foreground"

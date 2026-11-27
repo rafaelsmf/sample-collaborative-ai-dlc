@@ -53,6 +53,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { docsUrl } from '@/lib/docsUrl';
 import { Switch } from '@/components/ui/switch';
 import {
   Select,
@@ -132,7 +133,7 @@ const publishCommand = (profileId: string) =>
 const republishCommand = (profileId: string, importerRevision: number) =>
   `aws lambda invoke --function-name <seed-blocks function> --cli-binary-format raw-in-base64-out --payload '{"importRelease":true,"profile":"${profileId}","importerRevision":${importerRevision}}' out.json`;
 
-const OPERATOR_RUNBOOK_PATH = 'docs/concepts/aidlc-release-compatibility.md';
+const OPERATOR_RUNBOOK_PAGE = 'concepts/aidlc-release-compatibility';
 
 const PAGE_SIZE = 5;
 
@@ -1392,7 +1393,16 @@ export function AidlcReleasesTab() {
                 </code>
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   Full sequence and verification commands: see the operator runbook in
-                  <span className="font-mono"> {OPERATOR_RUNBOOK_PATH}</span>.
+                  <a
+                    className="font-mono underline underline-offset-2"
+                    href={docsUrl(OPERATOR_RUNBOOK_PAGE)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {' '}
+                    docs/{OPERATOR_RUNBOOK_PAGE}.md
+                  </a>
+                  .
                 </p>
               </div>
             )}
