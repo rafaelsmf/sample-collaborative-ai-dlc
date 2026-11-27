@@ -45,6 +45,9 @@ nav = [
     "using-the-platform/customer-mcp-servers.md",
     "using-the-platform/managed-environments.md",
   ] },
+  { "Reference" = [
+    "reference/terraform-variables.md",
+  ] },
   { "Development" = [
     "development/demo-deployment.md",
     "development/testing.md",
