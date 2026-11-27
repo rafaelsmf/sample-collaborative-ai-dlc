@@ -47,6 +47,8 @@ describe('docsUrl', () => {
       `${DOCS_SITE_URL}concepts/architecture/?v=2.4.1#a%20b%22c`,
     );
     expect(() => docsUrl('../../elsewhere')).toThrow();
+    expect(() => docsUrl('concepts/architecture?x=1')).toThrow();
+    expect(() => docsUrl('concepts/architecture#a')).toThrow();
   });
 });
 

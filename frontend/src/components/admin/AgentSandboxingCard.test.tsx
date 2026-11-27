@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSandboxingCard } from './AgentSandboxingCard';
 import { ApiError } from '@/services/api';
+import { docsUrl } from '@/lib/docsUrl';
 import type { SandboxSettings, SandboxSettingsUpdate } from '@/services/agents';
 
 const { getSettings, updateSandbox } = vi.hoisted(() => ({
@@ -350,6 +351,19 @@ describe('network access help', () => {
     });
     return details;
   };
+
+  it('links the configuration guide to the docs site with the installed version', async () => {
+    await show();
+    await openHelp();
+    const link = screen.getByRole('link', { name: /Configuration guide and tested limitations/ });
+    expect(link).toHaveAttribute(
+      'href',
+      docsUrl('using-the-platform/agent-sandboxing', 'domains-for-each-harness'),
+    );
+    expect(link.getAttribute('href')).toBe(
+      `https://aws-samples.github.io/sample-collaborative-ai-dlc/using-the-platform/agent-sandboxing/?v=${import.meta.env.VITE_APP_VERSION}#domains-for-each-harness`,
+    );
+  });
 
   it.each([false, true])(
     'opens, focuses and scrolls to help (reduced motion: %s)',

@@ -21,8 +21,10 @@ export const isDocsVersion = (value: unknown): value is string =>
 /**
  * Link to a page of the documentation site.
  *
- * @param path Page path relative to `docs/`, with or without `.md` or a
- *   trailing slash (`using-the-platform/agent-sandboxing`).
+ * @param path A plain page path relative to `docs/`, with or without `.md` or
+ *   a trailing slash (`using-the-platform/agent-sandboxing`). Not a URL, and
+ *   no query string or `#anchor` (use `anchor`); a path that would leave the
+ *   site, or contains `?`, `#` or `\`, throws.
  * @param anchor Heading anchor on that page, with or without `#`.
  * @param version Installed version; defaults to the one baked into this build.
  *   Omitted from the URL when it is not a valid version.
@@ -32,6 +34,7 @@ export function docsUrl(
   anchor?: string,
   version: string | undefined = import.meta.env.VITE_APP_VERSION,
 ): string {
+  if (/[?#\\]/.test(path)) throw new Error(`Not a plain docs page path: ${path}`);
   const page = path
     .replace(/^\/+/, '')
     .replace(/\.md$/, '')
