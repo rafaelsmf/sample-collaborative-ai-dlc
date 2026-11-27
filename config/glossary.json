@@ -1,0 +1,229 @@
+{
+  "groups": [
+    { "id": "method", "title": "Work and method" },
+    { "id": "blocks", "title": "Building blocks and workflows" },
+    { "id": "versions", "title": "Versions and releases" },
+    { "id": "platform", "title": "Access and runtime" }
+  ],
+  "terms": [
+    {
+      "id": "intent",
+      "term": "Intent",
+      "group": "method",
+      "definition": "One piece of work: a title and a prompt (a feature, a bugfix, a whole greenfield system) scoped to a space. Starting an intent runs a workflow that carries the work from idea to a reviewable pull request.",
+      "docs": "concepts/execution.md#the-intent-lifecycle",
+      "localization": "keep"
+    },
+    {
+      "id": "space",
+      "term": "Space",
+      "group": "method",
+      "aliases": ["Project"],
+      "definition": "The workspace where intents run. It groups git repositories, members with space roles, tracker bindings, a managed environment and runtime settings, plus the intents and their history. Spaces were called projects in earlier releases; API routes and stored identifiers keep the old name.",
+      "docs": "using-the-platform/projects.md",
+      "localization": "translate",
+      "ptBR": "Espaço"
+    },
+    {
+      "id": "workflow",
+      "term": "Workflow",
+      "group": "blocks",
+      "definition": "An executable plan composed from blocks: a phase tree, one placement per stage with its scope membership, and rule references. Every save writes an immutable version, and an intent pins the exact version when it starts.",
+      "docs": "concepts/workflows-and-blocks.md#workflows",
+      "localization": "translate",
+      "ptBR": "Fluxo de trabalho"
+    },
+    {
+      "id": "phase",
+      "term": "Phase",
+      "group": "blocks",
+      "definition": "A nestable, ordered group of stages on a workflow's phase tree, used to present progress to people. Phases are defined inline on each workflow and are not a block type.",
+      "docs": "concepts/workflows-and-blocks.md#workflows",
+      "localization": "keep"
+    },
+    {
+      "id": "stage",
+      "term": "Stage",
+      "group": "method",
+      "definition": "The atomic unit of work in a workflow. A stage declares its phase, execution mode, lead and support agents, the artifacts it produces and consumes, its sensors, its reviewer and its human-validation gate.",
+      "docs": "concepts/workflows-and-blocks.md#building-blocks",
+      "localization": "keep"
+    },
+    {
+      "id": "scope",
+      "term": "Scope",
+      "group": "method",
+      "definition": "A run profile such as feature, bugfix or greenfield. For each stage placement a workflow marks EXECUTE or SKIP per scope, and an intent runs only the placements marked EXECUTE for its scope.",
+      "docs": "concepts/workflows-and-blocks.md#scopes-gate-execution",
+      "localization": "keep"
+    },
+    {
+      "id": "gate",
+      "term": "Gate",
+      "group": "method",
+      "definition": "A point where a run stops for a human decision: a question from an agent, a stage's validation (approval) gate, or an engine gate such as the walking-skeleton review, a batch review or the halt-and-ask on a failed lane. The run parks in the WAITING state, at zero compute, until someone answers.",
+      "docs": "concepts/execution.md#human-gates-park-and-resume",
+      "localization": "keep"
+    },
+    {
+      "id": "lane",
+      "term": "Lane",
+      "group": "method",
+      "aliases": ["Unit lane"],
+      "definition": "How one unit of work runs during parallel construction: its own agent session, workspace and git branch. A lane starts only when the lanes it depends on have merged, and the engine merges completed lanes back into the intent branch.",
+      "docs": "concepts/workflows-and-blocks.md#parallel-construction",
+      "localization": "keep"
+    },
+    {
+      "id": "walking-skeleton",
+      "term": "Walking skeleton",
+      "group": "method",
+      "definition": "The first lane of parallel construction. It runs alone, with a mandatory approval gate, before the remaining lanes fan out.",
+      "docs": "concepts/workflows-and-blocks.md#parallel-construction",
+      "localization": "keep"
+    },
+    {
+      "id": "sensor",
+      "term": "Sensor",
+      "group": "method",
+      "definition": "A deterministic check the engine runs after a stage exits: a command plus file-glob matches, backed by an executable script. A sensor is advisory or blocking, and a blocking failure fails the stage.",
+      "docs": "concepts/workflows-and-blocks.md#verification-three-orthogonal-axes",
+      "localization": "keep"
+    },
+    {
+      "id": "reviewer",
+      "term": "Reviewer",
+      "group": "method",
+      "definition": "A reviewer agent that judges a stage's output in a clean-room pass and renders a READY or NOT-READY verdict, with a bounded number of iterations.",
+      "docs": "concepts/workflows-and-blocks.md#verification-three-orthogonal-axes",
+      "localization": "keep"
+    },
+    {
+      "id": "artifact",
+      "term": "Artifact",
+      "group": "method",
+      "definition": "A canonical Markdown document that agents write to the graph, such as requirements, stories, designs or decisions. The artifact block type names an output that wires one stage's produces to another stage's consumes.",
+      "docs": "concepts/execution.md#the-artifact-graph",
+      "localization": "keep"
+    },
+    {
+      "id": "steering",
+      "term": "Steering",
+      "group": "method",
+      "definition": "Guidance a person attaches to a gate answer, or a correction of an earlier answer, while an intent is running. Steering is appended, never edited, and appears in the timeline and the graph.",
+      "docs": "concepts/execution.md#steering-and-rewind",
+      "localization": "translate",
+      "ptBR": "Direcionamento"
+    },
+    {
+      "id": "rewind",
+      "term": "Rewind",
+      "group": "method",
+      "definition": "Restarting an intent from any executed stage, optionally with guidance. Downstream stages are reset and their artifacts superseded (kept for lineage), and the run relaunches from the target stage. Retry is a rewind without guidance.",
+      "docs": "concepts/execution.md#steering-and-rewind",
+      "localization": "translate",
+      "ptBR": "Retroceder"
+    },
+    {
+      "id": "block",
+      "term": "Block",
+      "group": "blocks",
+      "aliases": ["Building block"],
+      "definition": "The atomic, editable unit of the methodology. There are nine block types: stage, agent, scope, rule, sensor, artifact, knowledge, skill and template. Workflows are composed from blocks.",
+      "docs": "concepts/workflows-and-blocks.md#building-blocks",
+      "localization": "translate",
+      "ptBR": "Bloco"
+    },
+    {
+      "id": "system-block",
+      "term": "SYSTEM block",
+      "group": "blocks",
+      "definition": "A block of the vendor baseline imported from the upstream AI-DLC repository at a pinned commit. It is read-only and marked with a lock badge. A block with the same id in your own library shadows it.",
+      "docs": "concepts/workflows-and-blocks.md#the-system-baseline-and-your-library",
+      "localization": "keep"
+    },
+    {
+      "id": "block-revision",
+      "term": "Block revision",
+      "group": "blocks",
+      "aliases": ["Block version"],
+      "definition": "Each save of a block writes a new immutable numbered snapshot, while the latest record stays the mutable current one. The block library shows the number as vN.",
+      "docs": "concepts/data-model.md#building-blocks",
+      "localization": "translate",
+      "ptBR": "Revisão de bloco"
+    },
+    {
+      "id": "platform-version",
+      "term": "Platform version",
+      "group": "versions",
+      "definition": "The version of this product: the root package version, a strict SemVer number released as a vX.Y.Z tag, which the installer selects and updates to. The status bar and the installer write it as AI-DLC v<version>, but it is not an AI-DLC release.",
+      "docs": "getting-started/setup.md#managed-installation",
+      "localization": "translate",
+      "ptBR": "Versão da plataforma"
+    },
+    {
+      "id": "aidlc-release",
+      "term": "AI-DLC release",
+      "group": "versions",
+      "aliases": ["AI-DLC version"],
+      "definition": "A version of the AI-DLC methodology, imported from the upstream methodology repository or from a custom fork and identified by its source commit and importer revision. Its catalog is stored as immutable objects. Each platform version supports a fixed set of official releases; the New Intent form lists the selectable ones as AI-DLC version.",
+      "docs": "concepts/aidlc-release-compatibility.md#release-contract",
+      "localization": "keep"
+    },
+    {
+      "id": "release-channel",
+      "term": "Release channel",
+      "group": "versions",
+      "aliases": ["Channel"],
+      "definition": "A named pointer to an eligible AI-DLC release. The channels are stable, candidate and preview. Stable is the default for new intents and preview is opt-in. Moving a channel affects only intents created afterwards.",
+      "docs": "concepts/aidlc-release-compatibility.md#registry-promotion-and-channels",
+      "localization": "translate",
+      "ptBR": "Canal de release"
+    },
+    {
+      "id": "pinning",
+      "term": "Pinning",
+      "group": "versions",
+      "aliases": ["Pin"],
+      "definition": "An intent records, when it is created, the workflow version and, with release pinning on, the AI-DLC release and closure digest it will run. Later edits to workflows, blocks or channels do not change a running intent.",
+      "docs": "concepts/aidlc-release-compatibility.md#release-aware-resolution",
+      "localization": "translate",
+      "ptBR": "Fixação de versão"
+    },
+    {
+      "id": "space-role",
+      "term": "Space role",
+      "group": "platform",
+      "definition": "A member's access inside one space: Owner, Member or Viewer. It is separate from the platform-admin role.",
+      "docs": "using-the-platform/projects.md#space-roles",
+      "localization": "translate",
+      "ptBR": "Papel no espaço"
+    },
+    {
+      "id": "platform-admin",
+      "term": "Platform admin",
+      "group": "platform",
+      "definition": "A member of the Cognito platform-admin group, which governs platform-wide administration: the block library and workflow composer, the Admin page and AI-DLC releases. It is separate from space roles.",
+      "docs": "using-the-platform/projects.md#the-platform-admin-role",
+      "localization": "translate",
+      "ptBR": "Administrador da plataforma"
+    },
+    {
+      "id": "grant",
+      "term": "Grant",
+      "group": "platform",
+      "definition": "With the MCP Gateway enabled, a signed token that names the space, intent, execution, stage lane and leg, mode and release policy of one agent invocation. The Gateway interceptor checks it on every request, so the runtime cannot widen its own scope. A retired grant is refused.",
+      "docs": "concepts/architecture.md#agent-runtime",
+      "localization": "keep"
+    },
+    {
+      "id": "managed-environment",
+      "term": "Managed environment",
+      "group": "platform",
+      "definition": "A named toolchain that platform administrators compose from published tool versions into a runtime image, and publish as immutable revisions built from exact tool-version and base-revision snapshots. Space owners assign it, and a new intent captures the exact revision it will run on.",
+      "docs": "using-the-platform/managed-environments.md#the-object-model",
+      "localization": "translate",
+      "ptBR": "Ambiente gerenciado"
+    }
+  ]
+}
