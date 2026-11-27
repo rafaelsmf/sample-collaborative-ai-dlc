@@ -4,6 +4,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { renderMcpTools } from './mcp-tools.mjs';
 import { renderTerraformVariables } from './terraform-variables.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -16,6 +17,14 @@ export const REFERENCE_PAGES = [
     render: (read) =>
       renderTerraformVariables(read('terraform/variables.tf'), {
         source: 'terraform/variables.tf',
+        command: REGENERATE_COMMAND,
+      }),
+  },
+  {
+    path: 'docs/reference/mcp-tools.md',
+    render: (read) =>
+      renderMcpTools(read('lambda/mcp-tools/gateway-tools.json'), {
+        source: 'lambda/mcp-tools/gateway-tools.json',
         command: REGENERATE_COMMAND,
       }),
   },
