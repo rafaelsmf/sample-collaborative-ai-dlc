@@ -57,3 +57,4 @@ The workflow itself is data, not code: it is composed from a library of **buildi
 - [How it works](concepts/index.md) to understand the lifecycle and principles
 - [Architecture overview](concepts/architecture.md) for a system diagram of the components
 - [Using the Platform](using-the-platform/projects.md) for day-to-day usage guides
+- [Glossary](glossary.md) for the terms the application and these docs use, and how versions differ

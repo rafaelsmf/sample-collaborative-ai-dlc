@@ -8,6 +8,7 @@ extra_css = ["stylesheets/aws-services.css"]
 nav = [
   { "Home" = "index.md" },
   { "Watch the overview" = "overview-video.md" },
+  { "Glossary" = "glossary.md" },
   { "Getting Started" = [
     "getting-started/methodology.md",
     "getting-started/methodology-map.md",
