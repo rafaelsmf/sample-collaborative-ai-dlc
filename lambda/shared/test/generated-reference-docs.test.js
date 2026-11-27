@@ -10,6 +10,7 @@ import {
   staleMessage,
   writeReferencePages,
 } from '../../../scripts/reference-docs/index.mjs';
+import { renderMcpTools } from '../../../scripts/reference-docs/mcp-tools.mjs';
 import {
   parseTerraformVariables,
   renderTerraformVariables,
@@ -262,5 +263,106 @@ variable "plain" {
     expect(parseTerraformVariables('variable "r" {\n  description = "d"\n}\n')[0].hasDefault).toBe(
       false,
     );
+  });
+});
+
+describe('MCP tools page', () => {
+  const mcpOrigin = { source: 'lambda/mcp-tools/gateway-tools.json', command: REGENERATE_COMMAND };
+  const page = () => readRepoFile('docs/reference/mcp-tools.md');
+  const tools = () => JSON.parse(readRepoFile('lambda/mcp-tools/gateway-tools.json'));
+
+  it('has one section per tool in gateway-tools.json, in order', () => {
+    const headings = [...page().matchAll(/^### (.+)$/gm)].map((m) => m[1]);
+    expect(headings).toEqual(tools().map((tool) => tool.name));
+    expect(headings.length).toBeGreaterThan(0);
+  });
+
+  it('lists every parameter, including those nested in arrays', () => {
+    const create = tools().find((tool) => tool.name === 'create_artifact');
+    const items = Object.keys(create.inputSchema.properties.links.items.properties);
+    const text = page();
+    for (const name of Object.keys(create.inputSchema.properties)) {
+      expect(text).toContain(`| \`${name}\` |`);
+    }
+    for (const name of items) expect(text).toContain(`| \`links[].${name}\` |`);
+    expect(text).toContain('| `artifactType` | string | Yes |');
+    expect(text).toContain('| `title` | string | No |');
+  });
+
+  it('keeps every parameter row to three cells', () => {
+    const rows = page()
+      .split('\n')
+      .filter((line) => line.startsWith('| `'));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(cellCount(row), row).toBe(3);
+  });
+
+  it('renders a tool without arguments and escapes its description', () => {
+    const json = JSON.stringify([
+      {
+        name: 'ping',
+        description: 'Say a | b <now> *twice*\nplease',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ]);
+    const text = renderMcpTools(json, mcpOrigin);
+    expect(text).toContain('This tool takes no arguments.');
+    expect(text).toContain('Say a \\| b &lt;now&gt; \\*twice\\* please');
+  });
+
+  it('keeps a description from turning into a heading, list, rule or strikethrough', () => {
+    const cases = {
+      '# Title': '\\# Title',
+      '- item': '\\- item',
+      '+ item': '\\+ item',
+      '1. item': '1\\. item',
+      '--- rule': '\\--- rule',
+      '~~gone~~': '\\~\\~gone\\~\\~',
+    };
+    for (const [description, expected] of Object.entries(cases)) {
+      const json = JSON.stringify([{ name: 'x', description, inputSchema: { type: 'object' } }]);
+      const blocks = renderMcpTools(json, mcpOrigin).split('\n\n');
+      expect(blocks[blocks.indexOf('### x') + 1], description).toBe(expected);
+    }
+  });
+
+  it('fails for a tool without a description or a repeated name', () => {
+    const bare = JSON.stringify([{ name: 'x', inputSchema: { type: 'object' } }]);
+    expect(() => renderMcpTools(bare, mcpOrigin)).toThrow(
+      /gateway-tools\.json: tool "x" has no description/,
+    );
+    const tool = { name: 'x', description: 'd', inputSchema: { type: 'object' } };
+    expect(() => renderMcpTools(JSON.stringify([tool, tool]), mcpOrigin)).toThrow(
+      /duplicate tool "x"/,
+    );
+  });
+
+  it('fails, naming the file and the tool, on a malformed definitions file', () => {
+    const tool = { name: 'x', description: 'd', inputSchema: { type: 'object' } };
+    const render = (value) =>
+      renderMcpTools(typeof value === 'string' ? value : JSON.stringify(value), mcpOrigin);
+    expect(() => render('{ not json')).toThrow(/gateway-tools\.json is not valid JSON/);
+    expect(() => render({ tools: [tool] })).toThrow(/non-empty array/);
+    expect(() => render([])).toThrow(/non-empty array/);
+    expect(() => render([null])).toThrow(/tool #1 has no name/);
+    expect(() => render([{ ...tool, name: '' }])).toThrow(/tool #1 has no name/);
+    expect(() => render([tool, { ...tool, name: 'y', description: ' ' }])).toThrow(
+      /tool "y" has no description/,
+    );
+    expect(() => render([{ ...tool, inputSchema: { type: 'string' } }])).toThrow(
+      /tool "x" needs an inputSchema of type "object"/,
+    );
+    expect(() => render([{ name: 'z', description: 'd' }])).toThrow(
+      /tool "z" needs an inputSchema/,
+    );
+  });
+
+  it('is stale when a tool is added without regenerating', () => {
+    const read = (path) => {
+      if (path !== 'lambda/mcp-tools/gateway-tools.json') return readRepoFile(path);
+      const added = { name: 'new_tool', description: 'Added', inputSchema: { type: 'object' } };
+      return JSON.stringify([...tools(), added]);
+    };
+    expect(stalePages({ read })).toEqual(['docs/reference/mcp-tools.md']);
   });
 });

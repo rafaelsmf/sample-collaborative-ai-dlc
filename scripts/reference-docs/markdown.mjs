@@ -36,3 +36,14 @@ export const escapeCell = (text) =>
     .replaceAll(']', '\\]')
     .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, '\\_')
     .replaceAll('&#124;', '\\|');
+
+/**
+ * Plain text for a paragraph: the cell escapes, plus the characters that would
+ * turn the line into a heading, list, quote or rule when they start it, and
+ * strikethrough.
+ */
+export const escapeParagraph = (text) =>
+  escapeCell(text)
+    .replaceAll('~', '\\~')
+    .replace(/^(\s*)([#+-])/, '$1\\$2')
+    .replace(/^(\s*\d+)([.)])/, '$1\\$2');
