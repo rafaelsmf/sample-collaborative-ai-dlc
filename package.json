@@ -76,7 +76,8 @@
     "release:prepare": "node scripts/release.mjs prepare",
     "release:check": "node scripts/release.mjs check",
     "test:release": "node --test scripts/test/*.test.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "docs:glossary": "node scripts/generate-glossary.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1133.0",
