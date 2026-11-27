@@ -196,24 +196,79 @@ describe('validateGlossary', () => {
   it.each(bad)('rejects %s', (_name, build, message) => {
     expect(() => validateGlossary(build())).toThrow(message);
   });
+});
 
-  it('makes the generator exit non-zero without writing the page', () => {
+describe('generator command line', () => {
+  const run = (args) =>
+    spawnSync(process.execPath, [join(root, 'scripts/generate-glossary.mjs'), ...args], {
+      encoding: 'utf8',
+    });
+  const inTempDir = (body) => {
     const dir = mkdtempSync(join(tmpdir(), 'glossary-'));
     try {
-      const source = join(dir, 'glossary.json');
-      writeFileSync(source, JSON.stringify(withTerm({ localization: 'maybe' })));
-      const before = committedPage();
-      const result = spawnSync(
-        process.execPath,
-        [join(root, 'scripts/generate-glossary.mjs'), '--source', source],
-        { encoding: 'utf8' },
-      );
-      expect(result.status).toBe(1);
-      expect(result.stderr).toMatch(/localization/);
-      expect(committedPage()).toBe(before);
+      body(dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+
+  it('--check passes on the committed files', () => {
+    expect(run(['--check']).status).toBe(0);
+  });
+
+  it('--check accepts a CRLF copy of the page', () => {
+    inTempDir((dir) => {
+      const page = join(dir, 'glossary.md');
+      writeFileSync(page, committedPage().replace(/\n/g, '\r\n'));
+      expect(run(['--check', '--page', page]).status).toBe(0);
+    });
+  });
+
+  it('--check fails on an edited or missing page', () => {
+    inTempDir((dir) => {
+      const page = join(dir, 'glossary.md');
+      writeFileSync(page, `${committedPage()}\nEdited by hand.\n`);
+      const edited = run(['--check', '--page', page]);
+      expect(edited.status).toBe(1);
+      expect(edited.stderr).toMatch(/stale/);
+      const missing = run(['--check', '--page', join(dir, 'missing.md')]);
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toMatch(/stale/);
+    });
+  });
+
+  it('exits 1 on invalid data and says which rule failed', () => {
+    inTempDir((dir) => {
+      const source = join(dir, 'glossary.json');
+      writeFileSync(source, JSON.stringify(withTerm({ localization: 'maybe' })));
+      const result = run(['--check', '--source', source]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/localization/);
+    });
+  });
+
+  it('refuses --source and --page without --check, and leaves the page alone', () => {
+    inTempDir((dir) => {
+      const source = join(dir, 'glossary.json');
+      writeFileSync(source, JSON.stringify(validFixture()));
+      const before = committedPage();
+      for (const args of [
+        ['--source', source],
+        ['--page', join(dir, 'glossary.md')],
+      ]) {
+        const result = run(args);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/only allowed with --check/);
+      }
+      expect(committedPage()).toBe(before);
+      expect(existsSync(join(dir, 'glossary.md'))).toBe(false);
+    });
+  });
+
+  it('needs a path after --source', () => {
+    const result = run(['--check', '--source']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/needs a file path/);
   });
 });
 

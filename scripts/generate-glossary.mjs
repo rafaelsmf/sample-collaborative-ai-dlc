@@ -3,7 +3,7 @@
 //
 //   node scripts/generate-glossary.mjs           write the page
 //   node scripts/generate-glossary.mjs --check   fail when the page is stale
-//   --source <file>                              read another glossary file
+//   --check --source <file> --page <file>        check other files (only with --check)
 //
 // The data is validated first; invalid data exits with status 1 and writes nothing.
 //
@@ -164,20 +164,36 @@ export function loadGlossary(file = GLOSSARY_SOURCE) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+function optionValue(argv, name) {
+  const index = argv.indexOf(name);
+  if (index === -1) return undefined;
+  const value = argv[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`${name} needs a file path`);
+  return resolve(value);
+}
+
 function main(argv) {
+  const check = argv.includes('--check');
   let expected;
+  let source = GLOSSARY_SOURCE;
+  let page = GLOSSARY_PAGE;
   try {
-    const sourceIndex = argv.indexOf('--source');
-    const source = sourceIndex === -1 ? GLOSSARY_SOURCE : resolve(argv[sourceIndex + 1] ?? '');
+    const sourceOption = optionValue(argv, '--source');
+    const pageOption = optionValue(argv, '--page');
+    if ((sourceOption || pageOption) && !check) {
+      throw new Error('--source and --page are only allowed with --check');
+    }
+    source = sourceOption ?? source;
+    page = pageOption ?? page;
     expected = renderGlossary(validateGlossary(loadGlossary(source)));
   } catch (error) {
     console.error(error.message);
     return 1;
   }
-  if (argv.includes('--check')) {
+  if (check) {
     let current = '';
     try {
-      current = readFileSync(GLOSSARY_PAGE, 'utf8').replace(/\r\n/g, '\n');
+      current = readFileSync(page, 'utf8').replace(/\r\n/g, '\n');
     } catch {
       // A missing page is reported as stale below.
     }
@@ -187,7 +203,7 @@ function main(argv) {
     }
     return 0;
   }
-  writeFileSync(GLOSSARY_PAGE, expected);
+  writeFileSync(page, expected);
   console.log('Wrote docs/glossary.md');
   return 0;
 }
