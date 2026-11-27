@@ -25,6 +25,7 @@ import { ConfigStatusBadge } from '@/components/settings/ConfigStatusBadge';
 import { SaveStatusButton, type SaveResult } from '@/components/settings/SaveStatusButton';
 import { SetupGuideToggle } from '@/components/admin/SetupGuideToggle';
 import { ApiError } from '@/services/api';
+import { docsUrl } from '@/lib/docsUrl';
 import {
   codecommitAdminService,
   IAM_ROLE_ARN_PATTERN,
@@ -118,7 +119,7 @@ function SetupGuide({
         when a repository is created, with the deny in the{' '}
         <a
           className="underline underline-offset-2"
-          href="https://github.com/aws-samples/sample-collaborative-ai-dlc/blob/main/docs/getting-started/setup.md#codecommit-code-host"
+          href={docsUrl('getting-started/setup', 'codecommit-code-host')}
           target="_blank"
           rel="noreferrer"
         >
