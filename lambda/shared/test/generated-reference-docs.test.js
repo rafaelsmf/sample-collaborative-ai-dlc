@@ -191,6 +191,17 @@ variable "mode" {
     );
   });
 
+  it('keeps nested optional() defaults of a sensitive variable off the page', () => {
+    const type = 'optional(object({b = optional(number, 42)}), {k = "s3cr3t"})';
+    const src = `variable "n" {\n  description = "d"\n  type = map(${type})\n  sensitive = true\n}\n`;
+    const page = renderTerraformVariables(src, origin);
+    expect(page).not.toContain('s3cr3t');
+    expect(page).not.toContain('42');
+    expect(page).toContain('optional(object({b = optional(number)}))');
+    const single = `variable "n" {\n  description = "d"\n  type = ${type}\n  sensitive = true\n}\n`;
+    expect(renderTerraformVariables(single, origin)).not.toMatch(/s3cr3t|42/);
+  });
+
   it('fails for a description that is not a single string literal', () => {
     const src = 'variable "a" {\n  description = "a" + "b"\n}\n';
     expect(() => parseTerraformVariables(src)).toThrow(/must be a quoted string/);
@@ -355,6 +366,32 @@ describe('MCP tools page', () => {
     expect(() => render([{ name: 'z', description: 'd' }])).toThrow(
       /tool "z" needs an inputSchema/,
     );
+  });
+
+  it('fails on a property that is not an object or a required that is not an array', () => {
+    const tool = (inputSchema) => [{ name: 'x', description: 'd', inputSchema }];
+    const render = (inputSchema) => renderMcpTools(JSON.stringify(tool(inputSchema)), mcpOrigin);
+    const object = { type: 'object' };
+    expect(() => render({ ...object, properties: { a: 'string' } })).toThrow(
+      /gateway-tools\.json: property "a" of the inputSchema of tool "x" must be an object/,
+    );
+    expect(() => render({ ...object, properties: { a: null } })).toThrow(
+      /property "a".*must be an object/,
+    );
+    expect(() => render({ ...object, properties: [] })).toThrow(
+      /"properties" that is not an object/,
+    );
+    expect(() => render({ ...object, required: 'id' })).toThrow(
+      /inputSchema of tool "x" has "required" that is not an array of names/,
+    );
+    expect(() => render({ ...object, required: [1] })).toThrow(/"required" that is not an array/);
+    const nested = { type: 'array', items: { type: 'object', required: 'id' } };
+    expect(() => render({ ...object, properties: { list: nested } })).toThrow(
+      /the items of property "list" of the inputSchema of tool "x" has "required"/,
+    );
+    expect(() =>
+      render({ ...object, properties: { list: { type: 'array', items: 'x' } } }),
+    ).toThrow(/property "list".*has "items" that is not an object/);
   });
 
   it('is stale when a tool is added without regenerating', () => {

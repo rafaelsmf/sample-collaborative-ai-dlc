@@ -42,6 +42,30 @@ const renderTool = (tool) => {
 
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
 
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Checks the parts of a schema the page reads: every property and `items` is an
+// object, `properties` is a map and `required` an array of names.
+const checkSchema = (schema, where, fail) => {
+  if (schema.properties !== undefined && !isObject(schema.properties)) {
+    fail(`${where} has "properties" that is not an object`);
+  }
+  if (
+    schema.required !== undefined &&
+    !(Array.isArray(schema.required) && schema.required.every(isText))
+  ) {
+    fail(`${where} has "required" that is not an array of names`);
+  }
+  for (const [name, property] of Object.entries(schema.properties ?? {})) {
+    if (!isObject(property)) fail(`property "${name}" of ${where} must be an object`);
+    checkSchema(property, `property "${name}" of ${where}`, fail);
+  }
+  if (schema.items !== undefined) {
+    if (!isObject(schema.items)) fail(`${where} has "items" that is not an object`);
+    checkSchema(schema.items, `the items of ${where}`, fail);
+  }
+};
+
 // Fails, naming the file and the tool, on anything the page cannot show faithfully.
 const parseTools = (json, source) => {
   let tools;
@@ -60,9 +84,12 @@ const parseTools = (json, source) => {
       throw new Error(`mcp tools: ${source}: ${label} has no description`);
     }
     const schema = tool.inputSchema;
-    if (schema?.type !== 'object' || (schema.properties && typeof schema.properties !== 'object')) {
+    if (schema?.type !== 'object') {
       throw new Error(`mcp tools: ${source}: ${label} needs an inputSchema of type "object"`);
     }
+    checkSchema(schema, `the inputSchema of ${label}`, (message) => {
+      throw new Error(`mcp tools: ${source}: ${message}`);
+    });
   });
   const names = tools.map((tool) => tool.name);
   const duplicate = names.find((name, index) => names.indexOf(name) !== index);
