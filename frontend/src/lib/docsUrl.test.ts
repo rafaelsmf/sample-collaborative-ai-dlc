@@ -49,6 +49,7 @@ describe('docsUrl', () => {
     expect(() => docsUrl('../../elsewhere')).toThrow();
     expect(() => docsUrl('concepts/architecture?x=1')).toThrow();
     expect(() => docsUrl('concepts/architecture#a')).toThrow();
+    expect(() => docsUrl('concepts\\architecture')).toThrow();
   });
 });
 
