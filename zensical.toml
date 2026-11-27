@@ -42,6 +42,9 @@ nav = [
     "using-the-platform/git-integration.md",
     "using-the-platform/customer-mcp-servers.md",
   ] },
+  { "Reference" = [
+    "reference/terraform-variables.md",
+  ] },
   { "Development" = [
     "development/demo-deployment.md",
     "development/testing.md",
