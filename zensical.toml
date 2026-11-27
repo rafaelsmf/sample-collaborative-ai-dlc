@@ -15,6 +15,7 @@ nav = [
     "getting-started/setup.md",
     "getting-started/enterprise-sso.md",
     "getting-started/first-intent.md",
+    "getting-started/upgrading.md",
   ] },
   { "How it works" = [
     "concepts/index.md",
