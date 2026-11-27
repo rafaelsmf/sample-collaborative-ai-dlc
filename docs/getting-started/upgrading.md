@@ -90,3 +90,4 @@ Hotfix for fresh installations of 2.4.0.
 - [Setup](setup.md): installation, update, `--reapply`, and the advanced manual deployment commands.
 - [Space membership migration](../development/membership-migration.md): the 2.4.0 migration steps, checks and rollback.
 - [Bedrock gateway](../using-the-platform/bedrock-gateway.md), [Customer MCP servers](../using-the-platform/customer-mcp-servers.md), [Yjs operations](../development/yjs-operations.md), [AI-DLC release compatibility](../concepts/aidlc-release-compatibility.md): the procedures the rows above point to.
+- [Public interface and compatibility](../development/public-interface.md): which surfaces other systems can depend on.

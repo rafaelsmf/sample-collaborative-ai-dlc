@@ -51,6 +51,7 @@ nav = [
     "development/testing.md",
     "development/ui-conventions.md",
     "development/membership-migration.md",
+    "development/public-interface.md",
     "development/pr-quality.md",
     "development/yjs-operations.md",
   ] },
