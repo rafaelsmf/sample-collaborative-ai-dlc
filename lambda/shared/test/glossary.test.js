@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   GENERATED_MARKER,
   GLOSSARY_PAGE,
-  LOCALIZATION_VALUES,
   loadGlossary,
   renderGlossary,
+  validateGlossary,
 } from '../../../scripts/generate-glossary.mjs';
 
-const docsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../docs');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const docsRoot = resolve(root, 'docs');
 const glossary = loadGlossary();
+// A checkout with autocrlf can turn the committed page into CRLF.
+const committedPage = () => readFileSync(GLOSSARY_PAGE, 'utf8').replace(/\r\n/g, '\n');
 
-// Mirrors the Python-Markdown `toc` slug that Zensical uses for heading anchors,
-// including the `_1` suffix for a repeated heading.
+// Mirrors the Python-Markdown `toc` slug that Zensical uses for heading anchors.
 const slugify = (text) =>
   text
     .normalize('NFKD')
@@ -24,11 +28,13 @@ const slugify = (text) =>
     .toLowerCase()
     .replace(/[-\s]+/g, '-');
 
-function anchorsOf(file) {
+// The anchors of a Markdown document, with the `_1` suffix for a repeated heading
+// and without headings inside code fences.
+function anchorsOfMarkdown(markdown) {
   const seen = new Map();
   const anchors = new Set();
   let fenced = false;
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const line of markdown.split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     const match = !fenced && /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
     if (!match) continue;
@@ -44,77 +50,217 @@ function anchorsOf(file) {
   return anchors;
 }
 
+const validFixture = () => ({
+  groups: [{ id: 'method', title: 'Work and method' }],
+  terms: [
+    {
+      id: 'intent',
+      term: 'Intent',
+      group: 'method',
+      definition: 'One piece of work.',
+      docs: 'concepts/execution.md#the-intent-lifecycle',
+      localization: 'keep',
+    },
+    {
+      id: 'space',
+      term: 'Space',
+      group: 'method',
+      aliases: ['Project'],
+      definition: 'Where intents run.',
+      docs: 'using-the-platform/projects.md',
+      localization: 'translate',
+      ptBR: 'Espaço',
+    },
+  ],
+});
+
+const withTerm = (patch) => {
+  const data = validFixture();
+  Object.assign(data.terms[0], patch);
+  return data;
+};
+
 describe('glossary page', () => {
   it('is up to date with config/glossary.json', () => {
     expect(
-      readFileSync(GLOSSARY_PAGE, 'utf8'),
+      committedPage(),
       'docs/glossary.md is stale. Run: node scripts/generate-glossary.mjs',
     ).toBe(renderGlossary(glossary));
   });
 
+  it('is detected as stale when the data changes without regenerating', () => {
+    const changed = structuredClone(glossary);
+    changed.terms[0].definition += ' Changed.';
+    expect(renderGlossary(changed)).not.toBe(committedPage());
+  });
+
   it('carries the generated marker', () => {
-    expect(readFileSync(GLOSSARY_PAGE, 'utf8').startsWith(`${GENERATED_MARKER}\n`)).toBe(true);
+    expect(committedPage().startsWith(`${GENERATED_MARKER}\n`)).toBe(true);
   });
 
   it('lists every term exactly once', () => {
-    const page = readFileSync(GLOSSARY_PAGE, 'utf8');
+    const page = committedPage();
     for (const entry of glossary.terms) {
       expect(page.split(`\n### ${entry.term}\n`).length - 1, entry.id).toBe(1);
     }
   });
+
+  it('has no raw HTML tag outside code spans', () => {
+    const text = committedPage().replace(/`[^`]*`/g, '');
+    expect(text.replace(GENERATED_MARKER, '')).not.toMatch(/<[/!A-Za-z]/);
+  });
 });
 
-describe('glossary source', () => {
-  const groupIds = new Set(glossary.groups.map((group) => group.id));
-
-  it('has unique ids and terms, and every group has an entry', () => {
-    const ids = glossary.terms.map((entry) => entry.id);
-    const names = glossary.terms.map((entry) => entry.term.toLowerCase());
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(new Set(names).size).toBe(names.length);
-    for (const group of glossary.groups) {
-      expect(
-        glossary.terms.some((entry) => entry.group === group.id),
-        group.id,
-      ).toBe(true);
-    }
+describe('validateGlossary', () => {
+  it('accepts the committed glossary and a minimal valid one', () => {
+    expect(() => validateGlossary(glossary)).not.toThrow();
+    expect(() => validateGlossary(validFixture())).not.toThrow();
   });
 
-  it.each(glossary.terms.map((entry) => [entry.id, entry]))('%s is well formed', (_id, entry) => {
-    for (const field of ['id', 'term', 'definition', 'docs']) {
-      expect(typeof entry[field], field).toBe('string');
-      expect(entry[field].trim(), field).not.toBe('');
-    }
-    expect(entry.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
-    expect(groupIds.has(entry.group), `unknown group ${entry.group}`).toBe(true);
-    expect(LOCALIZATION_VALUES).toContain(entry.localization);
-    if (entry.localization === 'translate') {
-      expect(entry.ptBR, 'a translated term proposes a pt-BR label').toBeTruthy();
-    }
-    if (entry.ptBR !== undefined) expect(typeof entry.ptBR).toBe('string');
-    if (entry.aliases !== undefined) {
-      expect(Array.isArray(entry.aliases)).toBe(true);
-      for (const alias of entry.aliases) expect(typeof alias).toBe('string');
-    }
+  it('accepts a version marker in a code span', () => {
+    expect(() =>
+      validateGlossary(withTerm({ definition: 'Shown as `AI-DLC v<version>`.' })),
+    ).not.toThrow();
   });
 
+  const bad = [
+    ['a null top level', () => null, /top level/],
+    ['an array top level', () => [], /top level/],
+    ['missing groups', () => ({ terms: validFixture().terms }), /"groups"/],
+    ['missing terms', () => ({ groups: validFixture().groups }), /"terms"/],
+    ['an empty terms list', () => ({ groups: validFixture().groups, terms: [] }), /"terms"/],
+    [
+      'a group without a title',
+      () => {
+        const data = validFixture();
+        delete data.groups[0].title;
+        return data;
+      },
+      /"title"/,
+    ],
+    [
+      'a duplicate group id',
+      () => {
+        const data = validFixture();
+        data.groups.push({ ...data.groups[0] });
+        return data;
+      },
+      /duplicate group/,
+    ],
+    [
+      'a group without terms',
+      () => {
+        const data = validFixture();
+        data.groups.push({ id: 'empty', title: 'Empty' });
+        return data;
+      },
+      /has no terms/,
+    ],
+    ['a missing term name', () => withTerm({ term: '' }), /"term"/],
+    ['a missing definition', () => withTerm({ definition: '  ' }), /"definition"/],
+    ['a missing docs link', () => withTerm({ docs: undefined }), /"docs"/],
+    [
+      'a docs link that is not a .md path',
+      () => withTerm({ docs: 'https://example.com/a' }),
+      /"docs"/,
+    ],
+    ['an id that is not kebab-case', () => withTerm({ id: 'Bad_Id' }), /"id"/],
+    ['a duplicate id', () => withTerm({ id: 'space' }), /duplicate id/],
+    ['an unknown group', () => withTerm({ group: 'nope' }), /unknown group/],
+    ['an unknown localization value', () => withTerm({ localization: 'maybe' }), /"localization"/],
+    ['a translated term without ptBR', () => withTerm({ localization: 'translate' }), /ptBR/],
+    ['an empty ptBR', () => withTerm({ ptBR: '' }), /ptBR/],
+    ['aliases that are not an array', () => withTerm({ aliases: 'Case' }), /"aliases"/],
+    ['an empty alias', () => withTerm({ aliases: [''] }), /"aliases"/],
+    ['a duplicate term name', () => withTerm({ term: 'space' }), /already used/],
+    ['an alias equal to another term', () => withTerm({ aliases: ['Space'] }), /already used/],
+    ['an alias repeated across terms', () => withTerm({ aliases: ['Project'] }), /already used/],
+    ['a newline in the definition', () => withTerm({ definition: 'one\ntwo' }), /newline/],
+    ['a newline in the term', () => withTerm({ term: 'In\ntent' }), /newline/],
+    ['a pipe in the definition', () => withTerm({ definition: 'a | b' }), /"\|"/],
+    ['a pipe in the term', () => withTerm({ term: 'a|b' }), /"\|"/],
+    [
+      'a leading # in the definition',
+      () => withTerm({ definition: '# Heading' }),
+      /start with "#"/,
+    ],
+    ['a leading # in the term', () => withTerm({ term: '#Intent' }), /start with "#"/],
+    [
+      'a raw tag in the definition',
+      () => withTerm({ definition: 'Shown as AI-DLC v<version>.' }),
+      /raw <\.\.\.>/,
+    ],
+    ['a raw closing tag in an alias', () => withTerm({ aliases: ['</b>'] }), /raw <\.\.\.>/],
+  ];
+
+  it.each(bad)('rejects %s', (_name, build, message) => {
+    expect(() => validateGlossary(build())).toThrow(message);
+  });
+
+  it('makes the generator exit non-zero without writing the page', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'glossary-'));
+    try {
+      const source = join(dir, 'glossary.json');
+      writeFileSync(source, JSON.stringify(withTerm({ localization: 'maybe' })));
+      const before = committedPage();
+      const result = spawnSync(
+        process.execPath,
+        [join(root, 'scripts/generate-glossary.mjs'), '--source', source],
+        { encoding: 'utf8' },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/localization/);
+      expect(committedPage()).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('docs links', () => {
   it.each(glossary.terms.map((entry) => [entry.id, entry.docs]))(
     '%s links to an existing docs page and heading',
     (_id, link) => {
       const [path, anchor] = link.split('#');
-      expect(path).toMatch(/^[\w./-]+\.md$/);
       const file = resolve(docsRoot, path);
       expect(existsSync(file), `${path} does not exist under docs/`).toBe(true);
       if (anchor) {
-        expect(anchorsOf(file), `${path} has no heading #${anchor}`).toContain(anchor);
+        const anchors = anchorsOfMarkdown(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'));
+        expect(anchors, `${path} has no heading #${anchor}`).toContain(anchor);
       }
     },
   );
 });
 
+describe('heading anchors', () => {
+  it('slugifies like the docs toolchain', () => {
+    expect(slugify('Human gates, park and resume')).toBe('human-gates-park-and-resume');
+    expect(slugify('The platform-admin role')).toBe('the-platform-admin-role');
+    expect(slugify('Café  au lait')).toBe('cafe-au-lait');
+    expect(slugify('日本語')).toBe('');
+  });
+
+  it('suffixes a repeated heading with _1, _2', () => {
+    const anchors = anchorsOfMarkdown('# A\n\n## Components\n\n## Components\n\n### Components\n');
+    expect([...anchors]).toEqual(['a', 'components', 'components_1', 'components_2']);
+  });
+
+  it('ignores headings inside code fences', () => {
+    const anchors = anchorsOfMarkdown(
+      '# Real\n\n```bash\n# not a heading\n```\n\n~~~\n## nor this\n~~~\n\n## After\n',
+    );
+    expect([...anchors]).toEqual(['real', 'after']);
+  });
+
+  it('strips links, code and emphasis from the heading text', () => {
+    const anchors = anchorsOfMarkdown('## The `foo` **bar** [baz](x.md)\n');
+    expect([...anchors]).toEqual(['the-foo-bar-baz']);
+  });
+});
+
 describe('glossary discoverability', () => {
   it('is in the docs navigation', () => {
-    const config = readFileSync(resolve(docsRoot, '../zensical.toml'), 'utf8');
+    const config = readFileSync(resolve(root, 'zensical.toml'), 'utf8');
     expect(config).toMatch(/\{\s*"Glossary"\s*=\s*"glossary\.md"\s*\}/);
   });
 
