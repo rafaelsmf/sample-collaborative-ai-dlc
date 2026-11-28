@@ -1233,10 +1233,18 @@ test('standalone deployment reads every output with one call after the apply', (
   assert.equal(deployed.status, 0, deployed.stderr);
   const commands = readFileSync(terraformLog, 'utf8').trim().split('\n');
   const outputs = commands.filter((line) => / output( |$)/.test(line));
-  assert.equal(outputs.length, 1);
-  assert.match(outputs[0], /^-chdir=\S+ output -json$/);
+  // Before the plan, only the deployed OS package epoch is read from state.
+  assert.deepEqual(
+    outputs
+      .filter((line) => !line.endsWith(' output -json'))
+      .map((line) => line.replace(/^-chdir=\S+ /, '')),
+    ['output -raw os_packages_epoch'],
+  );
+  const json = outputs.filter((line) => line.endsWith(' output -json'));
+  assert.equal(json.length, 1);
   const applied = commands.findIndex((line) => line.startsWith('apply '));
-  assert.ok(applied >= 0 && commands.indexOf(outputs[0]) > applied, commands.join('\n'));
+  assert.ok(applied >= 0 && commands.indexOf(json[0]) > applied, commands.join('\n'));
+  assert.ok(commands.indexOf(outputs.find((line) => / output -raw /.test(line))) < applied);
   assert.ok(commands.includes('initialize-inventory eu-west-1 auth-summary'));
   assert.match(deployed.stdout, /Application URL:\s+https:\/\/app\.example\.invalid/);
 });
