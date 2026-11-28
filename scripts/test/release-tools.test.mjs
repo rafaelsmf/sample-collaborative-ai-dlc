@@ -44,6 +44,20 @@ const run = (file, args, options = {}) =>
   });
 
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+// A fake `terraform output -json` case arm: every output in one object, each
+// value under "value", as Terraform prints it. Values are shell words, so a
+// fixture can still read AIDLC_FAKE_* overrides; names in `json` hold JSON.
+const fakeTerraformOutputs = (outputs, { json = [] } = {}) => {
+  const words = Object.entries(outputs)
+    .map(([name, value]) => `${name} ${value}`)
+    .join(' ');
+  const program =
+    'const [json, ...w] = process.argv.slice(1); const o = {};' +
+    ' for (let i = 0; i < w.length; i += 2) o[w[i]] = { value: json.split(",").includes(w[i]) ? JSON.parse(w[i + 1]) : w[i + 1] };' +
+    ' console.log(JSON.stringify(o));';
+  return `  *"output -json") node -e '${program}' "${json.join(',')}" ${words} ;;`;
+};
+const terraformOutputsLib = join(root, 'scripts/lib/terraform-outputs.sh');
 
 test('release process helper preserves shell metacharacters in script paths and arguments', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'aidlc-process-args-'));
@@ -610,25 +624,31 @@ test('frontend env generation requires a domain and uses application_url', () =>
   mkdirSync(join(fixture, 'frontend'), { recursive: true });
   mkdirSync(join(config, 'environments'), { recursive: true });
   cpSync(generateEnv, script);
+  cpSync(terraformOutputsLib, join(fixture, 'scripts/lib/terraform-outputs.sh'));
   writeFileSync(join(config, 'environments/dev.tfvars'), 'environment = "dev"\n');
   writeFileSync(
     join(bin, 'terraform'),
     `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$AIDLC_TERRAFORM_LOG"
 case "$*" in
-  "output -raw environment") printf 'dev\\n' ;;
-  "output -raw aws_region") printf 'eu-central-1\\n' ;;
-  "output -raw user_pool_id") printf 'eu-central-1_pool-1\\n' ;;
-  "output -raw user_pool_client_id") printf 'client-1\\n' ;;
-  "output -raw application_url") printf '%s\\n' "\${AIDLC_FAKE_APP_URL:-}" ;;
-  "output -raw application_domain") printf '%s\\n' "\${AIDLC_FAKE_APP_DOMAIN:-}" ;;
-  "output -raw cloudfront_domain_name") printf '%s\\n' "\${AIDLC_FAKE_CLOUDFRONT_DOMAIN:-}" ;;
+${fakeTerraformOutputs({
+  environment: 'dev',
+  aws_region: 'eu-central-1',
+  user_pool_id: 'eu-central-1_pool-1',
+  user_pool_client_id: 'client-1',
+  application_url: '"${AIDLC_FAKE_APP_URL:-}"',
+  application_domain: '"${AIDLC_FAKE_APP_DOMAIN:-}"',
+  cloudfront_domain_name: '"${AIDLC_FAKE_CLOUDFRONT_DOMAIN:-}"',
+})}
 esac
 `,
     { mode: 0o755 },
   );
+  const terraformLog = join(fixture, 'terraform.log');
   const env = {
     PATH: `${bin}:${process.env.PATH}`,
     AIDLC_CONFIG_DIR: config,
+    AIDLC_TERRAFORM_LOG: terraformLog,
   };
 
   const missing = run('bash', [script, 'dev'], { cwd: fixture, env });
@@ -648,6 +668,85 @@ esac
   const contents = readFileSync(join(fixture, 'frontend/.env'), 'utf8');
   assert.match(contents, /^VITE_APP_ORIGIN="https:\/\/canonical\.example\.com"$/m);
   assert.match(contents, /^VITE_WEBSOCKET_URL=wss:\/\/app\.example\.com\/ws$/m);
+  // Outputs the state does not have fall back to their defaults.
+  assert.match(contents, /^VITE_AUTH_MODE=local$/m);
+  assert.match(contents, /^VITE_COGNITO_HOSTED_UI_DOMAIN=""$/m);
+  // Each run reads every output with one call.
+  assert.deepEqual(readFileSync(terraformLog, 'utf8').trim().split('\n'), [
+    'output -json',
+    'output -json',
+  ]);
+});
+
+test('frontend env generation reports missing outputs when Terraform has no state', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'aidlc-generate-env-empty-'));
+  const bin = join(fixture, 'bin');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(fixture, 'scripts/lib'), { recursive: true });
+  mkdirSync(join(fixture, 'terraform'), { recursive: true });
+  mkdirSync(join(fixture, 'frontend'), { recursive: true });
+  mkdirSync(join(fixture, 'config/environments'), { recursive: true });
+  cpSync(generateEnv, join(fixture, 'scripts/generate-env.sh'));
+  cpSync(terraformOutputsLib, join(fixture, 'scripts/lib/terraform-outputs.sh'));
+  writeFileSync(join(fixture, 'config/environments/dev.tfvars'), 'environment = "dev"\n');
+  writeFileSync(
+    join(bin, 'terraform'),
+    '#!/usr/bin/env bash\nprintf "\\nError: No state\\nsecond-line-detail\\n" >&2\nexit 1\n',
+    { mode: 0o755 },
+  );
+  const result = run('bash', [join(fixture, 'scripts/generate-env.sh'), 'dev'], {
+    cwd: fixture,
+    env: { PATH: `${bin}:${process.env.PATH}`, AIDLC_CONFIG_DIR: join(fixture, 'config') },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Terraform outputs not available/);
+  // Only Terraform's first stderr line is shown as the reason.
+  assert.match(result.stderr, /^ {2}terraform output: Error: No state$/m);
+  assert.doesNotMatch(result.stderr, /second-line-detail/);
+  assert.equal(existsSync(join(fixture, 'frontend/.env')), false);
+});
+
+test('frontend deployment refuses outputs from another environment before uploading', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'aidlc-deploy-frontend-env-'));
+  const bin = join(fixture, 'bin');
+  const log = join(fixture, 'commands.log');
+  for (const path of ['bin', 'scripts/lib', 'terraform', 'frontend', 'config/environments']) {
+    mkdirSync(join(fixture, path), { recursive: true });
+  }
+  cpSync(deployFrontend, join(fixture, 'scripts/deploy-frontend.sh'));
+  cpSync(terraformOutputsLib, join(fixture, 'scripts/lib/terraform-outputs.sh'));
+  writeFileSync(join(fixture, 'scripts/generate-env.sh'), '#!/usr/bin/env bash\nexit 0\n', {
+    mode: 0o755,
+  });
+  writeFileSync(join(fixture, 'config/environments/dev.tfvars'), 'environment = "dev"\n');
+  writeFileSync(
+    join(bin, 'terraform'),
+    `#!/usr/bin/env bash
+printf 'terraform %s\\n' "$*" >> "$AIDLC_COMMAND_LOG"
+case "$*" in
+${fakeTerraformOutputs({ environment: 'prod', s3_bucket_name: 'prod-frontend' })}
+esac
+`,
+    { mode: 0o755 },
+  );
+  for (const command of ['aws', 'npm']) {
+    writeFileSync(
+      join(bin, command),
+      `#!/usr/bin/env bash\nprintf '${command} %s\\n' "$*" >> "$AIDLC_COMMAND_LOG"\n`,
+      { mode: 0o755 },
+    );
+  }
+  const result = run('bash', [join(fixture, 'scripts/deploy-frontend.sh'), 'dev'], {
+    cwd: fixture,
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      AIDLC_CONFIG_DIR: join(fixture, 'config'),
+      AIDLC_COMMAND_LOG: log,
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /terraform is initialized for 'prod' but you requested 'dev'/);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['terraform output -json']);
 });
 
 test('Terraform plan inspection rejects protected deletion and allows the retired agent pool', () => {
@@ -925,11 +1024,13 @@ case "$*" in
     done
     ;;
   *"show -json "*) printf '{"resource_changes":[]}\\n' ;;
-  *" output -raw application_url"*) printf 'https://app.example.invalid\\n' ;;
-  *"output -raw aws_region"*) printf 'eu-west-1\\n' ;;
-  *"output -raw v2_executions_table_name"*) printf 'auth-summary\\n' ;;
-  *" output -raw environment"*) printf 'summary\\n' ;;
-  *" output -raw seed_blocks_lambda_name"*) printf 'seed-summary\\n' ;;
+${fakeTerraformOutputs({
+  application_url: 'https://app.example.invalid',
+  aws_region: 'eu-west-1',
+  v2_executions_table_name: 'auth-summary',
+  environment: 'summary',
+  seed_blocks_lambda_name: 'seed-summary',
+})}
 esac
 `,
     { mode: 0o755 },
@@ -1019,23 +1120,26 @@ case "$*" in
     done
     ;;
   *"show -json "*) printf '{"resource_changes":[]}\\n' ;;
-  *" output -json application_aliases"*)
-    printf '%s\\n' "\${AIDLC_FAKE_ALIASES:-[]}"
-    ;;
-  *" output -raw application_url"*) printf '%s\\n' "\${AIDLC_FAKE_APP_URL:-https://app.example.invalid}" ;;
-  *" output -raw application_domain"*) printf '%s\\n' "\${AIDLC_FAKE_APP_DOMAIN:-app.example.invalid}" ;;
-  *" output -raw custom_domain_enabled"*) printf '%s\\n' "\${AIDLC_FAKE_CUSTOM_DOMAIN:-false}" ;;
-  *" output -raw dns_managed_by_terraform"*) printf '%s\\n' "\${AIDLC_FAKE_DNS_MANAGED:-false}" ;;
-  *" output -raw dns_target"*) printf '%s\\n' "\${AIDLC_FAKE_DNS_TARGET:-d111111abcdef8.cloudfront.net}" ;;
-  *" output -raw auth_mode"*) printf '%s\\n' "\${AIDLC_FAKE_AUTH_MODE:-local}" ;;
-  *" output -json sso_providers"*) printf '%s\\n' "\${AIDLC_FAKE_SSO_PROVIDERS:-[]}" ;;
-  *" output -raw oidc_idp_callback_url"*) printf 'https://broker.example.invalid/oauth2/idpresponse\\n' ;;
-  *" output -raw saml_acs_url"*) printf 'https://broker.example.invalid/saml2/idpresponse\\n' ;;
-  *" output -raw saml_entity_id"*) printf 'urn:amazon:cognito:sp:eu-west-1_pool\\n' ;;
-  *"output -raw aws_region"*) printf 'eu-west-1\\n' ;;
-  *"output -raw v2_executions_table_name"*) printf 'auth-summary\\n' ;;
-  *" output -raw environment"*) printf 'summary\\n' ;;
-  *" output -raw seed_blocks_lambda_name"*) printf 'seed-summary\\n' ;;
+${fakeTerraformOutputs(
+  {
+    application_aliases: '"${AIDLC_FAKE_ALIASES:-[]}"',
+    application_url: '"${AIDLC_FAKE_APP_URL:-https://app.example.invalid}"',
+    application_domain: '"${AIDLC_FAKE_APP_DOMAIN:-app.example.invalid}"',
+    custom_domain_enabled: '"${AIDLC_FAKE_CUSTOM_DOMAIN:-false}"',
+    dns_managed_by_terraform: '"${AIDLC_FAKE_DNS_MANAGED:-false}"',
+    dns_target: '"${AIDLC_FAKE_DNS_TARGET:-d111111abcdef8.cloudfront.net}"',
+    auth_mode: '"${AIDLC_FAKE_AUTH_MODE:-local}"',
+    sso_providers: '"${AIDLC_FAKE_SSO_PROVIDERS:-[]}"',
+    oidc_idp_callback_url: 'https://broker.example.invalid/oauth2/idpresponse',
+    saml_acs_url: 'https://broker.example.invalid/saml2/idpresponse',
+    saml_entity_id: 'urn:amazon:cognito:sp:eu-west-1_pool',
+    aws_region: 'eu-west-1',
+    v2_executions_table_name: 'auth-summary',
+    environment: 'summary',
+    seed_blocks_lambda_name: 'seed-summary',
+  },
+  { json: ['application_aliases', 'sso_providers'] },
+)}
 esac
 `,
     { mode: 0o755 },
@@ -1119,6 +1223,40 @@ test('standalone all/apply fails Public ECR authentication before Terraform or r
     assert.ok(!existsSync(terraformLog));
     assert.ok(!existsSync(awsLog));
   }
+});
+
+test('standalone deployment reads every output with one call after the apply', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aidlc-deploy-outputs-'));
+  const { env, terraformLog, planFile } = standaloneDeployEnv(dir);
+
+  const deployed = run('bash', [deployTerraform, 'summary', '--plan-file', planFile], { env });
+  assert.equal(deployed.status, 0, deployed.stderr);
+  const commands = readFileSync(terraformLog, 'utf8').trim().split('\n');
+  const outputs = commands.filter((line) => / output( |$)/.test(line));
+  assert.equal(outputs.length, 1);
+  assert.match(outputs[0], /^-chdir=\S+ output -json$/);
+  const applied = commands.findIndex((line) => line.startsWith('apply '));
+  assert.ok(applied >= 0 && commands.indexOf(outputs[0]) > applied, commands.join('\n'));
+  assert.ok(commands.includes('initialize-inventory eu-west-1 auth-summary'));
+  assert.match(deployed.stdout, /Application URL:\s+https:\/\/app\.example\.invalid/);
+});
+
+test('standalone deployment stops when the applied state has no inventory outputs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aidlc-deploy-no-outputs-'));
+  const { env, terraformLog, planFile } = standaloneDeployEnv(dir);
+  const terraform = join(dir, 'bin/terraform');
+  writeFileSync(
+    terraform,
+    readFileSync(terraform, 'utf8').replace(
+      'case "$*" in',
+      'case "$*" in\n  *"output -json") exit 1 ;;',
+    ),
+  );
+
+  const deployed = run('bash', [deployTerraform, 'summary', '--plan-file', planFile], { env });
+  assert.equal(deployed.status, 1);
+  assert.match(deployed.stderr, /aws_region and v2_executions_table_name are not available/);
+  assert.doesNotMatch(readFileSync(terraformLog, 'utf8'), /initialize-inventory/);
 });
 
 test('standalone deployment forwards --var overrides to terraform plan', () => {
@@ -1370,20 +1508,27 @@ test('frontend environment generation preserves enterprise provider labels', () 
   mkdirSync(join(dir, 'terraform'));
   mkdirSync(join(dir, 'frontend'));
   cpSync(generateEnv, join(scripts, 'generate-env.sh'));
+  mkdirSync(join(scripts, 'lib'));
+  cpSync(terraformOutputsLib, join(scripts, 'lib/terraform-outputs.sh'));
   writeFileSync(join(config, 'summary.tfvars'), 'environment = "summary"\n');
   writeFileSync(
     join(bin, 'terraform'),
     `#!/usr/bin/env bash
 case "$*" in
-  *"output -raw environment"*) printf 'summary\\n' ;;
-  *"output -raw aws_region"*) printf 'eu-west-1\\n' ;;
-  *"output -raw user_pool_id"*) printf 'eu-west-1_pool\\n' ;;
-  *"output -raw user_pool_client_id"*) printf 'client-id\\n' ;;
-  *"output -raw auth_mode"*) printf 'hybrid\\n' ;;
-  *"output -raw cognito_hosted_ui_domain"*) printf 'https://broker.example.invalid\\n' ;;
-  *"output -raw auth_callback_url"*) printf 'https://app.example.invalid/auth/callback\\n' ;;
-  *"output -json sso_providers"*) printf '%s\\n' "$AIDLC_FAKE_SSO_PROVIDERS" ;;
-  *"output -raw application_domain"*) printf 'app.example.invalid\\n' ;;
+${fakeTerraformOutputs(
+  {
+    environment: 'summary',
+    aws_region: 'eu-west-1',
+    user_pool_id: 'eu-west-1_pool',
+    user_pool_client_id: 'client-id',
+    auth_mode: 'hybrid',
+    cognito_hosted_ui_domain: 'https://broker.example.invalid',
+    auth_callback_url: 'https://app.example.invalid/auth/callback',
+    sso_providers: '"$AIDLC_FAKE_SSO_PROVIDERS"',
+    application_domain: 'app.example.invalid',
+  },
+  { json: ['sso_providers'] },
+)}
 esac
 `,
     { mode: 0o755 },
@@ -2195,22 +2340,27 @@ const mockedCommandEnv = (dir, repository) => {
   writeFileSync(
     join(bin, 'terraform'),
     `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$AIDLC_TERRAFORM_LOG"
 case "$*" in
   "version -json") printf '{"terraform_version":"%s"}\\n' "\${AIDLC_FAKE_TERRAFORM_VERSION:-1.14.0}" ;;
   *" show -json "*) printf '{"resource_changes":[]}\\n' ;;
   *" state pull"*) printf '{}\\n' ;;
-  *" output -raw application_url"*) printf 'https://example.invalid\\n' ;;
+${fakeTerraformOutputs({
+  user_pool_id: 'eu-central-1_pool-1',
+  aws_region: 'eu-central-1',
+  application_url: 'https://example.invalid',
+  cloudfront_domain_name: 'example.invalid',
+  dns_target: 'd111111abcdef8.cloudfront.net',
+  oidc_idp_callback_url: 'https://broker.example.invalid/oauth2/idpresponse',
+  saml_acs_url: 'https://broker.example.invalid/saml2/idpresponse',
+  saml_entity_id: 'urn:amazon:cognito:sp:eu-central-1_pool-1',
+})}
+  # The frozen v1 frontend path and the pre-deploy alias check still use -raw.
   *" output -raw user_pool_id"*) printf 'eu-central-1_pool-1\\n' ;;
-  *" output -raw aws_region"*) printf 'eu-central-1\\n' ;;
   *" output -raw user_pool_client_id"*) printf 'client-1\\n' ;;
   *" output -raw cloudfront_domain_name"*) printf 'example.invalid\\n' ;;
   *" output -raw s3_bucket_name"*) printf 'bucket-1\\n' ;;
   *" output -raw cloudfront_distribution_id"*) printf 'distribution-1\\n' ;;
-  *" output -raw application_domain"*) printf 'example.invalid\\n' ;;
-  *" output -raw dns_target"*) printf 'd111111abcdef8.cloudfront.net\\n' ;;
-  *" output -raw oidc_idp_callback_url"*) printf 'https://broker.example.invalid/oauth2/idpresponse\\n' ;;
-  *" output -raw saml_acs_url"*) printf 'https://broker.example.invalid/saml2/idpresponse\\n' ;;
-  *" output -raw saml_entity_id"*) printf 'urn:amazon:cognito:sp:eu-central-1_pool-1\\n' ;;
 esac
 `,
     { mode: 0o755 },
@@ -2244,6 +2394,7 @@ exit 0
     ...env,
     PATH: `${bin}:${process.env.PATH}`,
     AIDLC_AWS_LOG: awsLog,
+    AIDLC_TERRAFORM_LOG: join(dir, 'terraform.log'),
     AIDLC_TEST_MODE: '',
   };
 };
@@ -2347,8 +2498,15 @@ test('installer creates permanent administrators with v1 and v2 roles', () => {
   let upgradeAws = readFileSync(upgradeEnv.AIDLC_AWS_LOG, 'utf8');
 
   writeFileSync(upgradeEnv.AIDLC_AWS_LOG, '');
+  writeFileSync(upgradeEnv.AIDLC_TERRAFORM_LOG, '');
   const update = run('bash', [installer, 'update', '--version', '2.0.0'], { env: upgradeEnv });
   assert.equal(update.status, 0, update.stderr);
+  // The installer reads the administrator outputs with one call.
+  const outputCalls = readFileSync(upgradeEnv.AIDLC_TERRAFORM_LOG, 'utf8')
+    .split('\n')
+    .filter((line) => / output( |$)/.test(line));
+  assert.equal(outputCalls.length, 1, outputCalls.join('\n'));
+  assert.match(outputCalls[0], /^-chdir=\S+\/terraform output -json$/);
   assert.match(update.stdout, /Application URL:\s+https:\/\/example\.invalid/);
   upgradeAws = readFileSync(upgradeEnv.AIDLC_AWS_LOG, 'utf8');
   assert.match(

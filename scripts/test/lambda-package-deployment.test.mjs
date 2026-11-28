@@ -50,6 +50,7 @@ const deploymentFixture = (t) => {
     'scripts/deploy-terraform.sh',
     'scripts/deploy-frontend.sh',
     'scripts/generate-env.sh',
+    'scripts/lib/terraform-outputs.sh',
     'scripts/inspect-terraform-plan.mjs',
     'scripts/check-active-executions.mjs',
     'scripts/with-public-ecr-auth.mjs',
@@ -116,12 +117,15 @@ const command = args[0];
 assert.equal(process.cwd(), ${JSON.stringify(join(directory, 'terraform'))});
 if (command === 'output') {
   assert.ok(fs.existsSync(${JSON.stringify(join(directory, 'applied'))}));
+  assert.deepEqual(args, ['output', '-json']);
+  fs.appendFileSync(process.env.EVENTS, 'output\\n');
   const outputs = { environment: 'prod', aws_region: 'eu-central-1',
     user_pool_id: 'test-pool', user_pool_client_id: 'test-client', auth_mode: 'local',
     application_url: 'https://test.example.invalid', application_domain: 'test.example.invalid',
     s3_bucket_name: 'test-frontend', cloudfront_distribution_id: 'test-distribution',
-    v2_executions_table_name: 'test-inventory', seed_blocks_lambda_name: 'test-seed', sso_providers: '[]' };
-  process.stdout.write(outputs[args.at(-1)] || '');
+    v2_executions_table_name: 'test-inventory', seed_blocks_lambda_name: 'test-seed', sso_providers: [] };
+  process.stdout.write(JSON.stringify(Object.fromEntries(
+    Object.entries(outputs).map(([name, value]) => [name, { sensitive: false, value }]))));
   process.exit(0);
 }
 fs.appendFileSync(process.env.EVENTS, command + '\\n');
@@ -211,9 +215,12 @@ test('MAIN runs one saved plan/apply through the scripts and hands outputs to th
     'plan',
     'show',
     'apply',
+    'output',
     'inventory',
     'seed',
     'prepare-releases',
+    'output',
+    'output',
     'frontend-ci',
     'frontend-build',
     'upload s3://test-frontend/assets/',
