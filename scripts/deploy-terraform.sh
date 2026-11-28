@@ -133,7 +133,9 @@ report_os_packages_epoch() {
     fi
 
     # States from releases without the output have no deployed epoch to keep.
-    deployed="$(tf_output os_packages_epoch)"
+    # Runs before the plan, so it reads the deployed state directly rather
+    # than the output cache loaded after the apply.
+    deployed="$(terraform -chdir="$TF_DIR" output -raw os_packages_epoch 2>/dev/null || true)"
     if [[ -z "$value" && -n "$deployed" ]]; then
         echo "WARNING: the deployed images were built with OS package epoch $deployed, but this plan has none." >&2
         echo "WARNING: applying it rebuilds both images under their source-hash tags. Every operator must use the same" >&2
@@ -150,8 +152,12 @@ inspect_plan() {
     rm -f "$plan_json"
 }
 
+# shellcheck source=lib/terraform-outputs.sh
+source "$SCRIPT_DIR/lib/terraform-outputs.sh"
+
+# Reads the outputs loaded after the apply.
 tf_output() {
-    terraform -chdir="$TF_DIR" output -raw "$1" 2>/dev/null || true
+    tf_output_value "$1" || true
 }
 
 print_deployment_summary() {
@@ -175,13 +181,13 @@ print_deployment_summary() {
     fi
     if [[ "$custom_domain" == "true" ]]; then
         printf '  Custom domain:   %s\n' "$(tf_output application_domain)"
-        aliases="$(terraform -chdir="$TF_DIR" output -json application_aliases 2>/dev/null || true)"
+        aliases="$(tf_output_value application_aliases json || true)"
         print_dns_instructions "$aliases"
     fi
     printf '  Authentication:  %s\n' "${auth_mode:-local}"
     os_packages_epoch="$(tf_output os_packages_epoch)"
     if [[ -n "$os_packages_epoch" ]]; then
-        prebuilt="$(terraform -chdir="$TF_DIR" output -json prebuilt_images 2>/dev/null | node -e '
+        prebuilt="$(tf_output_value prebuilt_images json 2>/dev/null | node -e '
           let s = "";
           process.stdin.on("data", (d) => (s += d)).on("end", () => {
             try { process.stdout.write(JSON.parse(s).join(", ")); } catch {}
@@ -194,7 +200,7 @@ print_deployment_summary() {
         fi
     fi
     if [[ "$auth_mode" != "local" ]]; then
-        providers="$(terraform -chdir="$TF_DIR" output -json sso_providers 2>/dev/null || printf '[]')"
+        providers="$(tf_output_value sso_providers json || printf '[]')"
         printf '  SSO providers:   %s\n' "$(printf '%s' "$providers" | node -e '
           let s = "";
           process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -213,7 +219,7 @@ print_deployment_summary() {
     [[ -n "$saml_acs" ]] && printf '  SAML ACS:        %s\n' "$saml_acs"
     [[ -n "$saml_entity_id" ]] && printf '  SAML entity ID:  %s\n' "$saml_entity_id"
     if [[ "$lambda_vpc_scope" == "public-egress" || "$lambda_vpc_scope" == "all" ]]; then
-        nat_ips="$(terraform -chdir="$TF_DIR" output -json nat_egress_public_ips 2>/dev/null || true)"
+        nat_ips="$(tf_output_value nat_egress_public_ips json || true)"
         [[ -n "$nat_ips" ]] && printf '  NAT egress IPs:  %s\n' "$nat_ips"
     fi
     printf '  Next step:       %s/deploy-frontend.sh %s\n' "$SCRIPT_DIR" "$ENVIRONMENT"
@@ -381,13 +387,18 @@ stop_retired_agent_tasks "$TFVARS_FILE"
 
 echo "Applying changes..."
 terraform apply "$PLAN_FILE"
+tf_outputs_load -chdir="$TF_DIR"
 
 # All selection, execution and invocation writers are deployed before this
 # additive backfill. It also writes the readiness marker on fresh installations.
 # Initialization is idempotent and independent of the optional baseline reseed.
 echo "Initializing scoped agent authentication inventory..."
-INVENTORY_REGION="$(terraform output -raw aws_region)"
-INVENTORY_TABLE="$(terraform output -raw v2_executions_table_name)"
+if ! INVENTORY_REGION="$(tf_output_value aws_region)" ||
+    ! INVENTORY_TABLE="$(tf_output_value v2_executions_table_name)"; then
+    echo "Error: Terraform outputs aws_region and v2_executions_table_name are not available after apply." >&2
+    tf_outputs_error_hint
+    exit 1
+fi
 AWS_REGION="$INVENTORY_REGION" V2_PROCESS_TABLE="$INVENTORY_TABLE" \
     node "$SCRIPT_DIR/initialize-agent-auth-inventory.mjs"
 
