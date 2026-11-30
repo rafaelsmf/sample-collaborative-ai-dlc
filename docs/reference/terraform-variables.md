@@ -5,7 +5,7 @@
 !!! note "Generated page"
     This page is generated from `terraform/variables.tf`. Do not edit it by hand: change the variable in Terraform and run `npm run docs:reference`.
 
-These are the 57 input variables of the root Terraform module. Set them in a `.tfvars` file or with `-var`. A variable with a default is optional. The default of a sensitive variable is never shown.
+These are the 63 input variables of the root Terraform module. Set them in a `.tfvars` file or with `-var`. A variable with a default is optional. The default of a sensitive variable is never shown.
 
 ## Variables
 
@@ -16,13 +16,17 @@ These are the 57 input variables of the root Terraform module. Set them in a `.t
 | `environment` | `string` | `"dev"` | Environment (dev/prod) |
 | `powertools_log_level` | `string` | `"INFO"` | Log level for Powertools structured logging |
 | `powertools_log_event` | `bool` | `false` | When true, Powertools logs sanitized incoming API events |
+| `api_access_log_identity` | `bool` | `null` | Record the caller's Cognito subject (sub, a pseudonymous personal identifier) and the access-token client_id in the REST API access log. Defaults to true when environment is "prod" and false otherwise. |
 | `kms_key_arn` | `string` | `""` | Optional existing customer-managed KMS key ARN. Leave empty to use service-owned encryption. |
 | `deletion_protection` | `bool` | `true` | Protect durable DynamoDB tables and the Neptune cluster from deletion |
 | `backup_retention_period` | `number` | `7` | Number of days to retain automated Neptune backups |
+| `neptune_instance_class` | `string` | `"db.t3.medium"` | Neptune instance class. A change modifies the only instance in place and restarts it. |
+| `neptune_apply_immediately` | `bool` | `false` | Apply a Neptune instance class change during the apply instead of the next maintenance window. Until the window, every plan shows the pending change again. |
 | `skip_final_snapshot` | `bool` | `false` | Skip the final Neptune snapshot during deletion. Keep false for recoverable teardown. |
 | `gitlab_instance_secrets` | `map(string)` | `{}` | Self-managed GitLab HTTPS hostnames mapped to existing Secrets Manager OAuth application secret ARNs (client_id and client_secret). |
 | `lambda_vpc_scope` | `string` | `"required"` | Lambda VPC placement scope: required keeps only private-resource Lambdas in the VPC; public-egress adds selected public-service Lambdas; all places every Lambda in the VPC |
 | `vpc_block_public_access_exclusion` | `bool` | `false` | Exclude the private subnets (bidirectional) and the NAT gateway subnets (egress-only) from account-level VPC Block Public Access. Required when the account enables Block Public Access in either mode: CloudFront VPC origins cannot reach the internal Yjs ALB otherwise, and in bidirectional mode the NAT gateways lose internet egress. |
+| `enable_vpc_flow_logs` | `bool` | `false` | Publish flow logs for all VPC traffic to a CloudWatch Logs group (7-day retention, 30 in prod). Off by default: log ingestion adds cost proportional to the traffic, and some accounts already collect flow logs centrally. |
 | `bedrock_model` | `string` | `"us.anthropic.claude-sonnet-4-6"` | Bedrock inference profile ID for the primary model. E.g. us.anthropic.claude-sonnet-4-6 |
 | `bedrock_region` | `string` | `""` | AWS region for Bedrock inference and model discovery. Empty uses aws_region. Bedrock API keys are regional, so set this when the key or model access lives outside the deployment region; bedrock_model and model selections must then use this region's geo prefix (us./eu./apac.) or global. |
 | `bedrock_gateway_url` | `string` | `""` | HTTPS URL of a Bedrock gateway: a gateway that accepts Bedrock InvokeModel requests and authenticates them with a Bearer key in place of AWS credentials. Empty sends inference to Amazon Bedrock. When set, every Bedrock key saved in Keys mode (platform, space or personal) is a gateway key: Claude Code sends inference to this URL with the key as Authorization: Bearer, and OpenCode and Codex are unavailable with a key because they can only call AWS endpoints. bedrock_region, bedrock_model and model selections must name what the gateway serves. IAM mode is not affected. |
@@ -34,8 +38,10 @@ These are the 57 input variables of the root Terraform module. Set them in a `.t
 | `aidlc_custom_source_gitlab_url` | `string` | `"https://gitlab.com"` | GitLab instance a custom AI-DLC fork release named "gitlab:&lt;namespace&gt;/&lt;project&gt;" is imported from (seed-blocks importRelease). An https origin. |
 | `aidlc_custom_source_gitlab_token_secret_arn` | `string` | `""` | Optional Secrets Manager secret ARN whose value is a GitLab token with read_api, used to import a custom AI-DLC fork release from a private GitLab project. Empty: only public GitLab projects can be imported. |
 | `aidlc_release_pinning` | `string` | `"on"` | Enable AI-DLC version selection for new intents. Standard deployment prepares the supported catalogs; an explicit "off" opts out. Until Stable is selected, the configured baseline remains in use. Existing intents are unaffected. |
+| `lane_sync_policy` | `string` | `"none"` | Initial platform default for when the engine brings the intent branch's latest head into a unit lane: "none" (only at merge-back or reconciliation) or "before-stage" (merged into the unit branch before each fresh stage of the lane; a conflict leaves the lane as it was). Applied when the setting is first created; afterwards it is managed in Admin settings, and each space may override it. |
 | `pr_title_tracker_key` | `bool` | `false` | Prefix the title of each intent's pull request with the Jira issue key of the tracker issue the intent was started from, for example "\[ABC-12\] Fix invoice rounding". Intents started without a Jira issue keep their title. |
 | `docker_build_args` | `map(string)` | Not shown (sensitive) | Optional arguments for local Docker image builds, such as HTTP_PROXY, HTTPS_PROXY, and NO_PROXY. Sensitive values are hidden in CLI output but remain stored in Terraform state. |
+| `os_packages_epoch` | `string` | `""` | Set to a new value to rebuild the AgentCore and Yjs images built during apply with the distribution's current OS packages, which a local build cache would otherwise keep from the first build. Empty (the default) rebuilds them only when their sources change. The installer's update --refresh-os-packages writes the current UTC ISO week, for example 2026-W48. |
 | `agentcore_image_tag` | `string` | `null` | Tag of a pre-built AgentCore image in its ECR repository (plus &lt;tag&gt;-amd64 when enable_instances_compute is true), built outside OpenTofu. Null builds it during apply. |
 | `yjs_image_tag` | `string` | `null` | Tag of a pre-built yjs-server image in its ECR repository, built outside OpenTofu. Null builds it during apply. |
 | `enable_waf` | `bool` | `false` | Create AWS WAF web ACLs for CloudFront, API Gateway, and Cognito; require the CloudFront origin secret on REST API requests |
