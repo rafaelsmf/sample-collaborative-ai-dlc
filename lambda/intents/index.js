@@ -4575,6 +4575,7 @@ const handleComposeIntent = async ({ event, body, projectId, intentId, sub, resp
   // rejects any proposal flipping it); `progressContext` grounds the
   // composer in the live state instead of letting it guess.
   let frozenGrid = null;
+  let requiredStageIds = null;
   let progressContext = null;
   if (mode === 'inflight') {
     const records = await store.getExecutionRecords(intentId, { includeOutputs: false });
@@ -4617,6 +4618,7 @@ const handleComposeIntent = async ({ event, body, projectId, intentId, sub, resp
           'Stage skipping is off for this intent: every stage marked "required" below must stay EXECUTE.',
         );
       }
+      if (pinned.length > 0) requiredStageIds = pinned.map((stage) => stage.stageId);
       for (const stage of pinned) {
         frozenGrid[stage.stageId] = 'EXECUTE';
         lines.push(`- ${stage.stageId}: required, keep EXECUTE`);
@@ -4688,6 +4690,7 @@ const handleComposeIntent = async ({ event, body, projectId, intentId, sub, resp
             ...(repoSignals ? { repoSignals } : {}),
             ...(reportExcerpt ? { reportExcerpt } : {}),
             ...(frozenGrid && Object.keys(frozenGrid).length ? { frozenGrid } : {}),
+            ...(requiredStageIds ? { requiredStageIds } : {}),
             ...(progressContext ? { progressContext } : {}),
             ...(meta.methodologyRelease ? { methodologyRelease: meta.methodologyRelease } : {}),
             // The settings this intent already runs with, and the scope
