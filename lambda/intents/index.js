@@ -6532,7 +6532,14 @@ const handleRecomposeIntent = async ({ event, body, projectId, intentId, g, resp
       ...[...newStageIds].filter((id) => !currentIds.has(id)),
     ];
     if (changedIds.length > 0)
-      await requireRestartStageDecisions({ event, meta, intentId, role, stageIds: changedIds });
+      await requireRestartStageDecisions({
+        event,
+        meta,
+        intentId,
+        role,
+        records: await readFenceRecords(intentId),
+        stageIds: changedIds,
+      });
   }
 
   // Frozen-past enforcement, from the run's own stage rows: a stage that
