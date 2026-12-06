@@ -194,6 +194,8 @@ export const dispatchPersona = async ({
   // sessions only run for release catalogs); the reviewer passes it explicitly
   // so an unpinned review runs uncapped.
   maxTurns = agentBlock?.maxTurns ?? null,
+  // AGENT.disallowedTools for this session, defaulted and passed like maxTurns.
+  disallowedTools = agentBlock?.disallowedTools ?? null,
   // Conversation language from the intent META (#784); stated in the persona
   // prompt the same way the lead's stage prompt states it.
   conversationLanguage = null,
@@ -269,6 +271,7 @@ export const dispatchPersona = async ({
                 scope,
                 env,
                 maxTurns,
+                disallowedTools,
               }),
             }
           : cli === 'codex'
@@ -284,6 +287,7 @@ export const dispatchPersona = async ({
       allowedTools: [],
       sessionId: cli === 'claude' ? ids() : null,
       maxTurns,
+      disallowedTools,
       ...mcpKwargs,
     });
     const usage = createUsageRecorder({
