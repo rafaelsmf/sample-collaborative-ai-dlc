@@ -8,6 +8,7 @@ import {
   graphAccessFor,
   createSandboxPreparation,
   sandboxSettingsReaderFor,
+  capabilitiesHandlerFor,
 } from '../http-server.js';
 import { createRecordLearningHandler } from '../http-server.js';
 import { AGENT_AUTH_MODES, COMMANDS, commandDefinition } from '../command-registry.js';
@@ -17,6 +18,7 @@ import { currentGatewayGrant } from '../mcp/gateway-context.js';
 import { engineDataOp } from '../../shared/engine-data-ops.js';
 import { capabilities } from '../commands/capabilities.js';
 import { captureChild } from '../cli/spawn.js';
+import { prepareCredentialInvocation } from '../invocation-context.js';
 
 describe('createBusyTracker', () => {
   it('reports HealthyBusy while work is in flight, Healthy otherwise', () => {
@@ -856,12 +858,12 @@ describe('dispatchInvocation on a runtime role without data access', () => {
     });
   });
 
-  // A capabilities call carries the platform policy; with a Kiro credential the
-  // real command then launches kiro-cli --list-models under it.
+  // A standalone capabilities probe carries the platform policy; with a Kiro
+  // credential the real command launches kiro-cli --list-models under it.
   it.each([
     ['inside SRT when the platform enables the sandbox', enabledPolicy, '/usr/bin/unshare'],
     ['directly when the platform disables it', disabledPolicy, 'kiro-cli'],
-  ])('a capabilities call with a Kiro credential runs Kiro %s', async (_case, policy, launcher) => {
+  ])('a capabilities probe runs Kiro %s', async (_case, policy, launcher) => {
     const { ddb, invoke } = wiring();
     const prepareSandbox = createSandboxPreparation({
       store: {},
@@ -890,8 +892,9 @@ describe('dispatchInvocation on a runtime role without data access', () => {
       handlers: {
         [commandDefinition('capabilities').handler]: (payload) =>
           capabilities(payload, {
-            env: { KIRO_API_KEY: 'kiro-key' },
+            env: {},
             discoverInstalledClis: async () => ['kiro'],
+            authenticatedProviders: ['kiro'],
             captureChild: (options) => captureChild({ ...options, spawnFn }),
           }),
       },
@@ -939,5 +942,49 @@ describe('dispatchInvocation on a runtime role without data access', () => {
     expect(result.statusCode).toBe(200);
     expect(spawnFn).not.toHaveBeenCalled();
     expect(result.body.kiroModels).toEqual({ models: [], default: null, source: 'catalog' });
+  });
+
+  // The server's own wiring: the handler it registers and the invocation
+  // context it prepares. The environment qualification sends this payload.
+  it('the server answers a capabilities call that carries no credential without starting a CLI', async () => {
+    const { ddb } = wiring();
+    const spawnFn = vi.fn();
+    const result = await dispatchInvocation({
+      payload: { command: 'capabilities', agentSandbox: disabledPolicy },
+      handlers: {
+        [commandDefinition('capabilities').handler]: capabilitiesHandlerFor({
+          cliChecks: { installed: ['kiro'], failed: ['codex'] },
+          capabilities: (payload, deps) =>
+            capabilities(payload, {
+              ...deps,
+              capabilityContributions: async () => ({}),
+              captureChild: (options) => captureChild({ ...options, spawnFn }),
+            }),
+        }),
+      },
+      // A key in the runtime's own environment is not a credential of the call.
+      prepareInvocation: (payload, authMode) =>
+        prepareCredentialInvocation({
+          payload,
+          authMode,
+          store: {},
+          ddb,
+          env: { ...ENV, KIRO_API_KEY: 'ambient' },
+          installedClis: ['kiro'],
+        }),
+      prepareSandbox: createSandboxPreparation({
+        store: {},
+        readSettings: sandboxSettingsReaderFor({ env: ENV, ddb }),
+      }),
+    });
+
+    expect(result.statusCode).toBe(200);
+    expect(spawnFn).not.toHaveBeenCalled();
+    const byCli = Object.fromEntries(result.body.clis.map((entry) => [entry.cli, entry]));
+    expect(byCli.kiro).toMatchObject({ installed: true, authed: false, available: false });
+    // The check made at start reaches the answer.
+    expect(byCli.codex).toMatchObject({ installed: false, checkFailed: true });
+    expect(result.body.kiroModels).toEqual({ models: [], default: null, source: 'catalog' });
+    expect(ddb.send).not.toHaveBeenCalled();
   });
 });
