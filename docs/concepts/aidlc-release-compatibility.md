@@ -736,6 +736,16 @@ stage fails with a rewind-eligible reason.
   `record-learning` command, registered by the HTTP dispatcher.
 - `skeleton: off` skips the walking-skeleton ceremony while retaining the
   ordinary approval gate.
+- `depth` and `testStrategy` (which defaults to `depth`) are stated in the stage
+  prompt's Scope policy block, in place of the values upstream hands each stage
+  on its run-stage directive; the annex's "Depth and tests" says what each level
+  means. They shape only the prompt and
+  never activate a policy, so a stage that resolves no policy from another field
+  gets no level line. A value outside `Minimal`, `Standard` and `Comprehensive`
+  (compared case-insensitively) is left out. The levels are kept beside
+  `stage.policy`, not in it, so the gateway grant's policy digest does not
+  change. The composer's proposed creation depth is not applied: the levels come
+  from the scope the policy resolves from.
 - `AGENT.maxTurns` maps to Claude's `--max-turns` and to the native OpenCode
   turn limit of the build agent; a repository OpenCode config that sets another
   `default_agent` or overrides `mode.build` lifts the OpenCode limit. It
