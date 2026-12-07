@@ -78,8 +78,19 @@ export interface IntentResumeRequired {
   answeredAt: string | null;
 }
 
+// Requested setup context for resuming an unconfigured draft; not a runtime pin.
+export interface IntentDraftSetup {
+  requestedReleaseId?: string;
+  testReleaseMode?: boolean;
+  fromIntentId?: string;
+}
+
 export interface Intent {
+  configurationPending?: boolean;
+  draftSetup?: IntentDraftSetup;
   draftRevision?: number;
+  // Creator identity while DRAFT; absent after Start or on older API responses.
+  draftCreatorId?: string | null;
   id: string;
   executionId: string;
   projectId: string;
@@ -1002,6 +1013,8 @@ export interface IntentRepairResult {
 }
 
 export interface CreateIntentInput {
+  draftOnly?: boolean;
+  draftSetup?: IntentDraftSetup;
   // 'native' creates a native intent, which the backend accepts only while the
   // platform's native-execution flag is enabled. It refuses the plan inputs
   // below for it: scope, skipStageIds, composedGrid, aidlcSettings, the release
@@ -1383,6 +1396,33 @@ export const intentsService = {
     ),
   create: (projectId: string, input: CreateIntentInput) =>
     listWrite(projectId, api.post<Intent>(`/projects/${projectId}/intents`, input)),
+  configure: (
+    projectId: string,
+    intentId: string,
+    ifDraftRevision: number,
+    configuration:
+      | {
+          kind: 'aidlc';
+          initial?: boolean;
+          engine?: 'native';
+          primaryRepo?: string;
+          methodologyReleaseId?: string;
+          methodologyReleaseTest?: boolean;
+          constructionGateAutonomy?: 'gated' | 'autonomous';
+        }
+      | {
+          kind: 'git';
+          baseBranches: Record<string, string>;
+          sparseCheckout?: Record<string, string[]>;
+        },
+  ) =>
+    listWrite(
+      projectId,
+      api.patch<Intent>(`/projects/${projectId}/intents/${intentId}`, {
+        ifDraftRevision,
+        configuration,
+      }),
+    ),
   // DRAFT-only header edit (the collaborative draft page's auto-save target):
   // title/prompt/scope/composedGrid/skipStageIds. 409 once the intent starts.
   draftEditState: (projectId: string, intentId: string) =>
@@ -1400,6 +1440,7 @@ export const intentsService = {
       ifDraftRevision: number;
       title?: string | null;
       prompt?: string | null;
+      source?: NonNullable<CreateIntentInput['source']>;
       scope?: string;
       composedGrid?: Record<string, 'EXECUTE' | 'SKIP'> | null;
       skipStageIds?: string[] | null;
