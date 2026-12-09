@@ -7311,6 +7311,117 @@ describe('POST /start — preconditions', () => {
   });
 });
 
+describe('PUT /gates/{humanTaskId}/draft', () => {
+  const saveDraft = (sub, projectId, intentId, humanTaskId, bodyObj) =>
+    handler({
+      httpMethod: 'PUT',
+      path: `/projects/${projectId}/intents/${intentId}/gates/${humanTaskId}/draft`,
+      pathParameters: { projectId, intentId, humanTaskId },
+      body: JSON.stringify(bodyObj),
+      ...claims(sub),
+    });
+  const draft = {
+    answers: [{ selectedOptions: [0], freeText: 'half typed' }],
+    agentNote: 'Use the existing event bus',
+  };
+
+  it('saves the unsubmitted answer and note on a pending question, then hides it once answered', async () => {
+    const sub = `u-${randomUUID()}`;
+    const projectId = await seedV2Project(sub);
+    const intent = JSON.parse((await createIntent(sub, projectId)).body);
+    seedGate(intent.id, 'h-draft', { status: 'pending', callbackId: 'cb-h-draft' });
+    const humanKey = keyOf(`EXEC#${intent.id}`, 'HUMAN#h-draft');
+
+    const saved = await saveDraft(sub, projectId, intent.id, 'h-draft', draft);
+    expect(saved.statusCode).toBe(200);
+    expect(JSON.parse(saved.body).draftAnswer).toEqual(draft);
+    expect(procStore.get(humanKey)).toMatchObject({
+      status: 'pending',
+      draftAnswer: draft,
+      draftSavedBy: sub,
+    });
+
+    // Saving again replaces the draft; an empty note and free text are dropped.
+    const replaced = await saveDraft(sub, projectId, intent.id, 'h-draft', {
+      answers: [{ selectedOptions: [], freeText: '' }],
+      agentNote: '',
+    });
+    expect(JSON.parse(replaced.body).draftAnswer).toEqual({ answers: [{ selectedOptions: [] }] });
+
+    const answered = await answerGate(sub, projectId, intent.id, 'h-draft');
+    expect(answered.statusCode).toBe(200);
+    expect(JSON.parse(answered.body).draftAnswer).toBeNull();
+    // A late autosave cannot write over the submitted answer.
+    expect((await saveDraft(sub, projectId, intent.id, 'h-draft', draft)).statusCode).toBe(409);
+    expect(procStore.get(humanKey).status).toBe('answered');
+  });
+
+  it.each([
+    ['no answers', { agentNote: 'x' }],
+    ['the wrong number of answers', { answers: [] }],
+    ['a non-index option', { answers: [{ selectedOptions: ['0'] }] }],
+    [
+      'an oversized free text',
+      { answers: [{ selectedOptions: [], freeText: 'x'.repeat(20_001) }] },
+    ],
+    ['an oversized note', { answers: [{ selectedOptions: [] }], agentNote: 'x'.repeat(20_001) }],
+    ['a non-text answer field', { answers: [{ selectedOptions: [], freeText: 7 }] }],
+  ])('rejects a draft with %s', async (_label, body) => {
+    const sub = `u-${randomUUID()}`;
+    const projectId = await seedV2Project(sub);
+    const intent = JSON.parse((await createIntent(sub, projectId)).body);
+    seedGate(intent.id, 'h-invalid');
+    const result = await saveDraft(sub, projectId, intent.id, 'h-invalid', body);
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).code).toBe('invalid_gate_draft');
+    expect(
+      procStore.get(keyOf(`EXEC#${intent.id}`, 'HUMAN#h-invalid')).draftAnswer,
+    ).toBeUndefined();
+  });
+
+  it('keeps other text fields on an answer, and bounds the whole draft', async () => {
+    const sub = `u-${randomUUID()}`;
+    const projectId = await seedV2Project(sub);
+    const intent = JSON.parse((await createIntent(sub, projectId)).body);
+    seedGate(intent.id, 'h-fields');
+    const humanKey = keyOf(`EXEC#${intent.id}`, 'HUMAN#h-fields');
+    procStore.get(humanKey).questions = JSON.stringify(
+      Array.from({ length: 6 }, () => ({ text: '?', type: 'single', options: [{ label: 'Yes' }] })),
+    );
+    const entry = { selectedOptions: [0], freeText: 'why', comment: 'only if X' };
+    const kept = await saveDraft(sub, projectId, intent.id, 'h-fields', {
+      answers: Array(6).fill(entry),
+    });
+    expect(kept.statusCode).toBe(200);
+    expect(procStore.get(humanKey).draftAnswer.answers[0]).toEqual(entry);
+
+    const long = { selectedOptions: [], freeText: 'x'.repeat(20_000) };
+    const oversized = await saveDraft(sub, projectId, intent.id, 'h-fields', {
+      answers: Array(6).fill(long),
+    });
+    expect(oversized.statusCode).toBe(400);
+    expect(JSON.parse(oversized.body).code).toBe('invalid_gate_draft');
+    expect(procStore.get(humanKey).draftAnswer.answers[0]).toEqual(entry);
+  });
+
+  it('accepts drafts only on questions, from people who may edit the answer', async () => {
+    const sub = `u-${randomUUID()}`;
+    const projectId = await seedV2Project(sub);
+    const intent = JSON.parse((await createIntent(sub, projectId)).body);
+    seedGate(intent.id, 'h-approval');
+    procStore.get(keyOf(`EXEC#${intent.id}`, 'HUMAN#h-approval')).kind = 'approval';
+    const approval = await saveDraft(sub, projectId, intent.id, 'h-approval', draft);
+    expect(approval.statusCode).toBe(400);
+    expect(JSON.parse(approval.body).code).toBe('gate_not_question');
+
+    seedGate(intent.id, 'h-viewer');
+    const viewer = randomUUID();
+    await seedMembership(projectId, viewer, 'viewer');
+    expect((await saveDraft(viewer, projectId, intent.id, 'h-viewer', draft)).statusCode).toBe(403);
+    expect(procStore.get(keyOf(`EXEC#${intent.id}`, 'HUMAN#h-viewer')).draftAnswer).toBeUndefined();
+  });
+});
+
 describe('POST /gates/{humanTaskId}/answer', () => {
   it('rejects an unknown status without consuming the pending gate', async () => {
     const sub = `u-${randomUUID()}`;
@@ -17843,6 +17954,82 @@ describe('native engine', () => {
 
   describe('with the flag enabled', () => {
     beforeEach(() => setNativeFlag('enabled'));
+
+    // A native intent has no workflow, so no stage of it carries roles. No
+    // native intent leaves the draft before the orchestrator loop exists, so
+    // the test puts the row where the loop will: waiting at a question that
+    // names no stage.
+    it('lets every Owner and Member answer and cancel while stage roles are enforced, and nobody else', async () => {
+      const owner = `u-${randomUUID()}`;
+      const member = `u-${randomUUID()}`;
+      const viewer = `u-${randomUUID()}`;
+      const stranger = `u-${randomUUID()}`;
+      const projectId = await seedV2Project(owner);
+      await seedMembership(projectId, member, 'member');
+      await seedMembership(projectId, viewer, 'viewer');
+      const { id } = JSON.parse((await createNative(owner, projectId)).body);
+      procStore.set(keyOf('SETTINGS#STAGE_ROLES', 'CURRENT'), { enabled: true });
+      const gateKey = keyOf(`EXEC#${id}`, 'HUMAN#native-question');
+      const park = () => {
+        setStatus(id, { status: 'WAITING', pendingHumanTaskId: 'native-question' });
+        seedGate(id, 'native-question', { stageInstanceId: null });
+      };
+      park();
+      const room = {
+        action: 'realtime-permissions',
+        scope: `intent:${id}`,
+        docName: `intent-sq-${id}-native-question`,
+      };
+      const reply = { answer: { answers: [{ selectedOptions: [], freeText: 'the small plan' }] } };
+
+      // The draft of an answer, which members write together.
+      expect(await handler({ ...room, sub: owner })).toMatchObject({ read: true, write: true });
+      expect(await handler({ ...room, sub: member })).toMatchObject({ read: true, write: true });
+      expect(await handler({ ...room, sub: viewer })).toMatchObject({ read: true, write: false });
+      expect(await handler({ ...room, sub: stranger })).toMatchObject({
+        read: false,
+        write: false,
+      });
+
+      // The same draft as the page saves it while a member writes.
+      const saveDraft = (sub) =>
+        request(sub, projectId, id, 'PUT', '/gates/native-question/draft', {
+          pathParameters: { projectId, intentId: id, humanTaskId: 'native-question' },
+          body: JSON.stringify({ answers: [{ selectedOptions: [], freeText: 'the small' }] }),
+        });
+      for (const sub of [viewer, stranger]) {
+        expect((await saveDraft(sub)).statusCode).toBe(403);
+      }
+      expect(procStore.get(gateKey).draftAnswer).toBeUndefined();
+      for (const sub of [owner, member]) {
+        expect((await saveDraft(sub)).statusCode).toBe(200);
+        expect(procStore.get(gateKey)).toMatchObject({ status: 'pending', draftSavedBy: sub });
+      }
+
+      for (const sub of [viewer, stranger]) {
+        expect((await answerGate(sub, projectId, id, 'native-question', reply)).statusCode).toBe(
+          403,
+        );
+        expect((await request(sub, projectId, id, 'POST', '/cancel')).statusCode).toBe(403);
+      }
+      expect(procStore.get(gateKey)).toMatchObject({ status: 'pending', answer: null });
+      expect(metaOf(id).status).toBe('WAITING');
+
+      const answered = await answerGate(member, projectId, id, 'native-question', reply);
+      expect(answered.statusCode).toBe(200);
+      expect(procStore.get(gateKey)).toMatchObject({ status: 'answered', answeredBy: member });
+
+      park();
+      expect((await answerGate(owner, projectId, id, 'native-question', reply)).statusCode).toBe(
+        200,
+      );
+      expect(procStore.get(gateKey)).toMatchObject({ status: 'answered', answeredBy: owner });
+
+      park();
+      const cancelled = await request(member, projectId, id, 'POST', '/cancel');
+      expect(cancelled.statusCode).toBe(200);
+      expect(metaOf(id).status).toBe('CANCELLED');
+    });
 
     it('stores a native draft and reports the engine on every intent response', async () => {
       const sub = `u-${randomUUID()}`;
