@@ -654,6 +654,35 @@ describe('IntentContext', () => {
     );
   });
 
+  it('keeps the space role for restarts when the API sends no fence, as for a native intent', async () => {
+    get.mockResolvedValue(detail({ status: 'WAITING', currentStage: 'design' }));
+    getResponsibilities.mockResolvedValue({
+      enforceStageRoles: true,
+      stages: [],
+      unattributedAccess: { edit: true, decide: true },
+    });
+    renderProvider(<RestartProbe />);
+    expect(await screen.findByText(/"decide":true/)).toHaveTextContent(
+      '{"decide":true,"restart":true,"guided":true,"cancel":true,"reshape":true,"retry":true}',
+    );
+  });
+
+  it('offers no restart without decide when the API sends no fence', async () => {
+    get.mockResolvedValue(detail({ status: 'WAITING', currentStage: 'design' }));
+    getResponsibilities.mockResolvedValue({
+      enforceStageRoles: true,
+      stages: [],
+      unattributedAccess: { edit: true, decide: false },
+    });
+    renderProvider(<RestartProbe />);
+    // Every control is off while loading too: wait for the response to be applied.
+    await waitFor(() => expect(getResponsibilities).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByText(/"decide":false/)).toHaveTextContent(
+      '{"decide":false,"restart":false,"guided":false,"cancel":false,"reshape":false,"retry":false}',
+    );
+  });
+
   it('stageRows: scope-filters the plan and appends live rows outside it', async () => {
     get.mockResolvedValue({
       ...detail(),

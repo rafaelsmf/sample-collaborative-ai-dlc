@@ -43,6 +43,7 @@ import { useQuery } from '@tanstack/react-query';
 import { latestActivityAt } from '@/lib/statusModel';
 import { getIntentStageSelection } from '@/lib/intentStageSelection';
 import { intentCompiledQuery, intentDetailQuery } from '@/lib/intentEntry';
+import { isNativeIntent } from '@/lib/nativeIntent';
 import { workflowDetailQuery } from '@/lib/authoringQueries';
 import {
   applyArtifactContents,
@@ -213,7 +214,8 @@ interface IntentContextValue {
    * Restart controls follow the backend fence (`restartAccess`): a restart
    * also needs decide on every live stage, every pending question and, for a
    * rewind, every later stage whose result it resets. Without stage-role
-   * enforcement the space role decides, as for `mayControlStage`.
+   * enforcement, or without a fence in the response (a native intent), the
+   * space role decides, as for `mayControlStage`.
    */
   mayRewindStage: (stageId: string | null | undefined, options?: { guided?: boolean }) => boolean;
   mayCancelRun: () => boolean;
@@ -1455,9 +1457,11 @@ export function IntentProvider({
   const restartAccess = currentAccess?.restartAccess;
   const mayControlStage = (id?: string | null) =>
     isOwner || !!accessFor(currentAccess?.stages.find((stage) => stage.stageId === id))?.decide;
-  // Without enforcement the endpoint sends only the space role, as unattributedAccess.
+  // Without enforcement, and for a native intent (no stages, so no fence), the
+  // endpoint sends only the space role, as unattributedAccess.
+  const followsFence = enforceStageRoles && restartAccess !== undefined;
   const mayRestart = (allowedByFence: boolean | undefined) =>
-    isOwner || (enforceStageRoles ? !!allowedByFence : !!currentAccess?.unattributedAccess?.decide);
+    isOwner || (followsFence ? !!allowedByFence : !!currentAccess?.unattributedAccess?.decide);
   const mayRewindStage = (id: string | null | undefined, options?: { guided?: boolean }) =>
     mayRestart(restartAccess?.rewind[id ?? '']?.[options?.guided ? 'guided' : 'restart']);
   // The API's recovery retry: a FAILED run a human did not abort, retried without guidance.
@@ -1487,7 +1491,12 @@ export function IntentProvider({
 
   const stageNameOf = useCallback(
     (key: string) => {
-      if (key === INTENT_OUTPUT_KEY) return 'Workspace setup';
+      // Output without a stage is the workspace setup of a platform intent. A
+      // native intent has no stage for its output, so everything its agent
+      // prints is in this one pane.
+      if (key === INTENT_OUTPUT_KEY) {
+        return isNativeIntent(detail?.intent) ? 'Agent output' : 'Workspace setup';
+      }
       const row = detail?.stages.find((s) => s.stageInstanceId === key);
       return row?.stageId ?? key;
     },
