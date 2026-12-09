@@ -207,8 +207,8 @@ export const checkoutRepo = async ({
   // `--end-of-options` keeps a stored ref that looks like an option (an
   // intent created before branch names were validated) from being parsed as
   // one: git then fails to find it instead of reporting success on another
-  // HEAD. The `--` after it is still needed: it ends the refs, not the
-  // options (rung 1).
+  // HEAD. The trailing `--` keeps a name that is also a tracked path from
+  // being read as a path.
   const ensureBranch = async () => {
     if (!branch) return true;
     const checkout = await runner('git', ['checkout', '--end-of-options', branch, '--'], {
