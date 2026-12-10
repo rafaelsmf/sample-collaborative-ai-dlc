@@ -78,24 +78,25 @@ const denial = (id, reason) => ({
 // The content array is checked here because the schema defaults it, which
 // would restore any JSON object as an empty result.
 // Serializers of typed languages (Go without omitempty, Rust Option::None)
-// write an absent optional field as null, which MCP does not allow: it is
-// dropped, so an error result still reaches the agent as an error.
-const RESULT_OPTIONAL_FIELDS = ['isError', 'structuredContent', '_meta'];
-const PART_OPTIONAL_FIELDS = ['annotations', '_meta'];
+// write an absent optional field as null, which MCP does not allow: nulls are
+// dropped from the result, its parts and their annotations and embedded
+// resource, so an error result still reaches the agent as an error. Values
+// inside structuredContent are the tool's own data and are kept.
+const withoutNulls = (value) =>
+  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null));
 
-const withoutNullFields = (value, fields) =>
-  Object.fromEntries(
-    Object.entries(value).filter(([key, field]) => !(field === null && fields.includes(key))),
-  );
+const partWithoutNulls = (part) => {
+  if (!isPlainObject(part)) return part;
+  const cleaned = withoutNulls(part);
+  for (const key of ['annotations', 'resource']) {
+    if (isPlainObject(cleaned[key])) cleaned[key] = withoutNulls(cleaned[key]);
+  }
+  return cleaned;
+};
 
 const toolResultFrom = (value) => {
   if (!isPlainObject(value) || !Array.isArray(value.content)) return null;
-  const result = {
-    ...withoutNullFields(value, RESULT_OPTIONAL_FIELDS),
-    content: value.content.map((part) =>
-      isPlainObject(part) ? withoutNullFields(part, PART_OPTIONAL_FIELDS) : part,
-    ),
-  };
+  const result = { ...withoutNulls(value), content: value.content.map(partWithoutNulls) };
   return CallToolResultSchema.safeParse(result).success ? result : null;
 };
 

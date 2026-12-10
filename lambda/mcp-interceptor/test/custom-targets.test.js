@@ -594,15 +594,36 @@ describe('MCP gateway interceptor — customer Lambda target results', () => {
   it('treats null optional fields as absent, so an error result stays an error', async () => {
     const { handler } = setup();
     const response = wrapped({
-      content: [{ type: 'text', text: 'Space not found', annotations: null, _meta: null }],
+      content: [
+        { type: 'text', text: 'Space not found', annotations: null, _meta: null },
+        { type: 'text', text: 'hint', annotations: { audience: null, priority: 0.5 } },
+        { type: 'resource', resource: { uri: 'codekb://c/1', text: 'body', mimeType: null } },
+        { type: 'resource_link', uri: 'codekb://c/2', name: 'component', description: null },
+      ],
       isError: true,
       structuredContent: null,
       _meta: null,
     });
     expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
-      content: [{ type: 'text', text: 'Space not found' }],
+      content: [
+        { type: 'text', text: 'Space not found' },
+        { type: 'text', text: 'hint', annotations: { priority: 0.5 } },
+        { type: 'resource', resource: { uri: 'codekb://c/1', text: 'body' } },
+        { type: 'resource_link', uri: 'codekb://c/2', name: 'component' },
+      ],
       isError: true,
     });
+  });
+
+  it("keeps nulls inside structured content, which is the tool's own data", async () => {
+    const { handler } = setup();
+    const result = {
+      content: [{ type: 'text', text: 'one match' }],
+      structuredContent: { owner: null, components: ['space::stage-runner'] },
+    };
+    expect(
+      (await respond(handler, 'codekb___find_component', wrapped(result))).body.result,
+    ).toEqual(result);
   });
 
   it('restores a result with isError null as a success', async () => {
