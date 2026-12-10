@@ -102,6 +102,28 @@ For SAML, demo secrets must use `metadata.url` or inline `metadata.xml`. The wor
 4. Set `AUTH_DOMAIN_ACTIVE=true` and deploy again to switch the frontend login origin. For a new SSO deployment, also set `AUTH_MODE=hybrid` and `SSO_CONFIG`.
 5. Verify sign-in before removing old callbacks or moving to `sso-only`. Set `AUTH_DOMAIN_ACTIVE=false` and redeploy to roll back the login origin.
 
+### Optional MCP Gateway and customer MCP servers
+
+The optional `MCP_GATEWAY_CONFIG` environment variable carries the
+[MCP Gateway](../concepts/architecture.md#agent-runtime) rollout variables as one JSON object. The workflow validates it with
+`scripts/gateway-config.mjs` and writes it as `prod.gateway.tfvars.json`, which the deployment plan includes. Strings are read literally, so tool descriptions may contain `${...}`. Only these keys are accepted:
+
+| Key                          | Terraform variable                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `enable_mcp_gateway`         | Serve the built-in tools through the AgentCore Gateway                                                |
+| `enable_engine_data`         | Route the engine's data access through grant-verifying services                                       |
+| `enforce_runtime_grants`     | Retire the runtime role's direct data access                                                          |
+| `runtime_mcp_credentials`    | `allow` or `gateway_only`                                                                             |
+| `mcp_gateway_custom_targets` | [Customer MCP servers](../using-the-platform/customer-mcp-servers.md#2-declare-the-target) as targets |
+
+For example, a first step that only enables the Gateway:
+
+```json
+{ "enable_mcp_gateway": true }
+```
+
+The value holds credential provider and secret ARNs, never credential values, so it is a variable rather than a secret. Turn on `enable_mcp_gateway`, `enable_engine_data` and `enforce_runtime_grants` one deployment at a time, in that order, and drain running intents before each of the first two: the deployment refuses a plan that moves running executions onto the Gateway. Before `enforce_runtime_grants`, move every core and managed runtime image to a build with the engine-data client, as the rollout order in [Architecture](../concepts/architecture.md#agent-runtime) describes. `runtime_mcp_credentials = "gateway_only"` follows the [Gateway-only profile](../using-the-platform/customer-mcp-servers.md#gateway-only-profile), and `mcp_gateway_custom_targets` needs only `enable_mcp_gateway`. Leave the variable unset to keep the defaults. Once it has been set, unsetting it returns every key to its default on the next deploy, which turns the Gateway, engine-data and the customer targets off together; to turn them off, remove one key at a time in the reverse order of the table, following the same section. Inside the variable, `lambda.tool_schema` of a [Lambda target](../using-the-platform/customer-mcp-servers.md#lambda-function-targets) is a JSON string holding the tool list, not an array, so its quotes are escaped. Release-tag deployments run the selected release's scripts, so setting the variable on a release environment requires a release that contains `scripts/gateway-config.mjs`.
+
 The workflow generates `prod.tfvars` and `prod.s3.tfbackend` in the runner's
 temporary directory. It never runs `bootstrap.sh` and therefore never creates
 or selects a new state bucket.
