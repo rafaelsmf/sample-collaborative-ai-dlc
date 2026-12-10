@@ -29,8 +29,20 @@ locals {
       tools      = target.allow.tools
     }
   })
+  # The interceptor's environment for customer targets, absent without any:
+  # the allow rules, and the names of the Lambda targets, whose results the
+  # Gateway wraps in a text part and the RESPONSE phase unwraps. No ARN.
+  mcp_interceptor_custom_targets_env = merge(
+    length(local.mcp_gateway_custom_targets) > 0 ? {
+      MCP_GATEWAY_CUSTOM_TARGETS = local.mcp_gateway_custom_targets_registry
+    } : {},
+    length(local.mcp_gateway_custom_lambda_targets) > 0 ? {
+      MCP_GATEWAY_LAMBDA_TARGETS = join(",", sort(keys(local.mcp_gateway_custom_lambda_targets)))
+    } : {},
+  )
   # Shares the interceptor's 4 KB Lambda environment budget
-  # (MAX_CUSTOM_TARGETS_BYTES in gateway-custom-targets.js, a UTF-8 byte count).
+  # (MAX_CUSTOM_TARGETS_BYTES in gateway-custom-targets.js, a UTF-8 byte count),
+  # as does the Lambda target name list (at most 33 bytes per target).
   # length() counts characters, so the bytes come from the Base64 encoding of
   # the UTF-8 string: 3 bytes per 4 characters, less one per padding "=".
   mcp_gateway_custom_targets_registry_max_bytes = 2048

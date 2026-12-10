@@ -197,6 +197,10 @@ run "customer_targets_behind_the_gateway" {
     error_message = "The interceptor registry carries the allow rules and nothing else (no endpoint, no credential)."
   }
   assert {
+    condition     = join(",", keys(local.mcp_interceptor_custom_targets_env)) == "MCP_GATEWAY_CUSTOM_TARGETS"
+    error_message = "Without Lambda targets the interceptor gets the registry and no Lambda target list."
+  }
+  assert {
     condition = (
       output.runtime_environment_variables["AIDLC_MCP_GATEWAY_CUSTOM_TARGETS"] == "true" &&
       !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_LAMBDA_TARGETS") &&
@@ -230,7 +234,8 @@ run "no_customer_targets_by_default" {
       length(aws_bedrockagentcore_gateway_target.custom) == 0 &&
       length(aws_iam_role_policy.mcp_gateway_custom_targets) == 0 &&
       !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_CUSTOM_TARGETS") &&
-      !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_LAMBDA_TARGETS")
+      !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_LAMBDA_TARGETS") &&
+      length(local.mcp_interceptor_custom_targets_env) == 0
     )
     error_message = "Without customer targets nothing changes."
   }
@@ -819,10 +824,17 @@ run "customer_lambda_target_behind_the_gateway" {
   }
   assert {
     condition = (
-      output.runtime_environment_variables["AIDLC_MCP_GATEWAY_LAMBDA_TARGETS"] == "codekb" &&
-      !anytrue([for v in values(output.runtime_environment_variables) : strcontains(v, "arn:aws:lambda")])
+      local.mcp_interceptor_custom_targets_env.MCP_GATEWAY_LAMBDA_TARGETS == "codekb" &&
+      !strcontains(local.mcp_interceptor_custom_targets_env.MCP_GATEWAY_LAMBDA_TARGETS, "arn:aws:lambda")
     )
-    error_message = "The runtime learns the Lambda target names, to unwrap their results, and never their function ARNs."
+    error_message = "The interceptor learns the Lambda target names, to unwrap their results, and never their function ARNs."
+  }
+  assert {
+    condition = (
+      !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_LAMBDA_TARGETS") &&
+      !anytrue([for v in values(output.runtime_environment_variables) : strcontains(v, "arn:aws:lambda:eu-central-1:123456789012:function:codekb")])
+    )
+    error_message = "The runtime needs nothing for a Lambda target: results are unwrapped by the interceptor, so managed environment revisions built earlier see them unwrapped too."
   }
 }
 

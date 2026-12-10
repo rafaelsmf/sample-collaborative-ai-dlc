@@ -6,7 +6,9 @@ import {
   customToolAllowed,
   customTargetsFromEnv,
   encodeCustomerCaller,
+  lambdaTargetsFromEnv,
   parseCustomTargets,
+  parseLambdaTargets,
 } from '../mcp/gateway-custom-targets.js';
 
 const rule = (overrides = {}) => ({
@@ -93,5 +95,25 @@ describe('customer MCP target registry', () => {
       grantId: 'g-1',
       expiresAt: 1_800_000_000,
     });
+  });
+});
+
+describe('customer MCP Lambda target list', () => {
+  it('reads the comma-separated names Terraform writes', () => {
+    expect([...lambdaTargetsFromEnv({ MCP_GATEWAY_LAMBDA_TARGETS: 'codekb,search-2' })]).toEqual([
+      'codekb',
+      'search-2',
+    ]);
+  });
+
+  it('means no Lambda target when unset or empty', () => {
+    expect(lambdaTargetsFromEnv({}).size).toBe(0);
+    expect(parseLambdaTargets('').size).toBe(0);
+  });
+
+  it('rejects a malformed list instead of guessing', () => {
+    for (const raw of ['codekb,', ',codekb', 'Codekb', 'a___b', 'aidlc', 'codekb, jira', 42]) {
+      expect(() => parseLambdaTargets(raw)).toThrow(GatewayCustomTargetsError);
+    }
   });
 });
