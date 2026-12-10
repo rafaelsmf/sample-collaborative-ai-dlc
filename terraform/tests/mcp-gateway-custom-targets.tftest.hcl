@@ -811,6 +811,21 @@ run "customer_lambda_target_behind_the_gateway" {
   }
   assert {
     condition = (
+      jsondecode(aws_iam_role_policy.agentcore_deny_custom_lambda_targets[0].policy).Statement == [{
+        Sid    = "DenyCustomTargetLambdas"
+        Effect = "Deny"
+        Action = ["lambda:InvokeFunction"]
+        Resource = [
+          "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools",
+          "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:*",
+        ]
+      }] &&
+      aws_iam_role_policy.agentcore_deny_custom_lambda_targets[0].role == aws_iam_role.agentcore.id
+    )
+    error_message = "The agent runtime may never invoke a customer function directly, in any profile, whatever its resource policy allows."
+  }
+  assert {
+    condition = (
       toset(flatten([for s in jsondecode(aws_iam_role_policy.mcp_gateway_custom_targets[0].policy).Statement : s.Resource if contains(flatten([s.Action]), "secretsmanager:GetSecretValue")])) == toset([
         "arn:aws:secretsmanager:eu-central-1:123456789012:secret:bedrock-agentcore-identity!default/apikey/jira-GhIjKl",
       ]) &&
@@ -1174,4 +1189,45 @@ run "rejects_non_lambda_function_arn" {
     }
   }
   expect_failures = [var.mcp_gateway_custom_targets]
+}
+
+run "qualified_lambda_arn_is_denied_to_the_runtime_in_every_form" {
+  command = plan
+  module {
+    source = "./modules/compute/agentcore"
+  }
+  variables {
+    mcp_gateway_custom_targets = {
+      codekb = {
+        lambda = {
+          function_arn = "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:live"
+          tool_schema  = "[{\"name\":\"get_stats\",\"description\":\"Stats\",\"inputSchema\":{\"type\":\"object\"}}]"
+        }
+        allow = { project_ids = ["p-1"] }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.mcp_gateway_custom_lambda_targets[0].policy).Statement[0].Resource == ["arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:live"] &&
+      jsondecode(aws_iam_role_policy.agentcore_deny_custom_lambda_targets[0].policy).Statement[0].Resource == [
+        "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools",
+        "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:*",
+      ]
+    )
+    error_message = "The Gateway invokes the alias it names; the runtime is denied the function, every version and every alias."
+  }
+}
+
+run "no_runtime_lambda_deny_without_lambda_targets" {
+  command = plan
+  module {
+    source = "./modules/compute/agentcore"
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.agentcore_deny_custom_lambda_targets) == 0
+    error_message = "Without Lambda targets the runtime role gets no extra policy."
+  }
 }

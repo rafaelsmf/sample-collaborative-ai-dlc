@@ -21,6 +21,12 @@ locals {
   # are invoked with the Gateway role and carry none.
   mcp_gateway_custom_remote_targets = { for name, t in local.mcp_gateway_custom_targets : name => t if t.lambda == null }
   mcp_gateway_custom_lambda_targets = { for name, t in local.mcp_gateway_custom_targets : name => t if t.lambda != null }
+  # Unqualified ARNs of the customer functions, whatever version or alias the
+  # target names.
+  mcp_gateway_custom_lambda_function_arns = [
+    for t in values(local.mcp_gateway_custom_lambda_targets) :
+    regex("^arn:[^:]+:lambda:[^:]+:[0-9]{12}:function:[^:]+", t.lambda.function_arn)
+  ]
   # The registry the interceptor enforces: no endpoint, no credential.
   mcp_gateway_custom_targets_registry = jsonencode({
     for name, target in var.mcp_gateway_custom_targets : name => {
@@ -145,6 +151,29 @@ resource "aws_iam_role_policy" "mcp_gateway_custom_lambda_targets" {
       Effect   = "Allow"
       Action   = ["lambda:InvokeFunction"]
       Resource = sort(distinct([for t in values(local.mcp_gateway_custom_lambda_targets) : t.lambda.function_arn]))
+    }]
+  })
+}
+
+# The agent runtime never calls a customer function itself: the Gateway role is
+# the one principal the function trusts (it takes the caller from
+# x-aidlc-caller). This Deny holds in every runtime_mcp_credentials profile,
+# whatever the function's resource policy grants. Lambda matches qualifiers
+# strictly, so it covers the unqualified ARN and every version and alias.
+resource "aws_iam_role_policy" "agentcore_deny_custom_lambda_targets" {
+  count = length(local.mcp_gateway_custom_lambda_targets) > 0 ? 1 : 0
+
+  name = "deny-custom-mcp-target-lambdas"
+  role = aws_iam_role.agentcore.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "DenyCustomTargetLambdas"
+      Effect = "Deny"
+      Action = ["lambda:InvokeFunction"]
+      Resource = sort(distinct(flatten([
+        for arn in local.mcp_gateway_custom_lambda_function_arns : [arn, "${arn}:*"]
+      ])))
     }]
   })
 }
