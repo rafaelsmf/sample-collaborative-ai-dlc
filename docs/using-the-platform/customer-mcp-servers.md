@@ -1,6 +1,6 @@
 # Customer MCP servers behind the Gateway
 
-Platform administrators can serve a customer's own MCP servers (for example a Confluence or Jira MCP server) to agents through the AgentCore Gateway the built-in tools already use. The agent runtime never holds the server's credential, under either [credential profile](#gateway-only-profile): the Gateway fetches it from AgentCore Identity on each call, and the runtime role has no permission to fetch it. The Gateway's interceptor decides who may call which tool from the control plane's signed grant, per space, stage and tool.
+Platform administrators can serve a customer's own MCP servers (for example a Confluence or Jira MCP server), or a Lambda function that implements MCP tools, to agents through the AgentCore Gateway the built-in tools already use. The agent runtime never holds the server's credential, under either [credential profile](#gateway-only-profile): the Gateway fetches it from AgentCore Identity on each call, and the runtime role has no permission to fetch it. The Gateway's interceptor decides who may call which tool from the control plane's signed grant, per space, stage and tool.
 
 This is a deployment-level setting in Terraform, not a space setting. Space and platform custom MCP servers (**Space Settings → Agent → MCP Servers**, **Admin → Agents**) keep working as before unless the deployment uses the [Gateway-only profile](#gateway-only-profile).
 
@@ -11,7 +11,8 @@ agent CLI ─stdio─▶ aidlc-gateway-tools (runtime proxy, SigV4 + grant)
           ─▶ AgentCore Gateway (AWS_IAM)
           ─▶ mcp-interceptor: grant, session, live stage state, allow rule
           ─▶ customer MCP server, with the Gateway's OAuth token or API key
-             and the x-aidlc-caller header
+             and the x-aidlc-caller header,
+             or customer Lambda function, invoked with the Gateway role
 ```
 
 - Agents in stage sessions (the lead and dispatched personas, for every agent CLI) see one extra MCP server, `aidlc-gateway-tools`, whose tools keep the Gateway's qualified names: `<target>___<tool>`, for example `confluence___search`. Discussion and conflict-resolution sessions do not get it.
@@ -25,7 +26,7 @@ Prerequisites:
 - `enable_mcp_gateway = true` (which requires `network_mode = "VPC"`).
 - The MCP server speaks Streamable HTTP over HTTPS, publicly reachable or through a VPC Lattice private endpoint.
 - Access to the deployment's AWS account and Region, where the credential provider must be created.
-- If the deployment sets `iam_permissions_boundary_arn`, the boundary must allow `bedrock-agentcore:GetWorkloadAccessToken`, `bedrock-agentcore:GetResourceOauth2Token` (or `GetResourceApiKey`) and `secretsmanager:GetSecretValue`; otherwise every call to the target fails.
+- If the deployment sets `iam_permissions_boundary_arn`, the boundary must allow `bedrock-agentcore:GetWorkloadAccessToken`, `bedrock-agentcore:GetResourceOauth2Token` (or `GetResourceApiKey`) and `secretsmanager:GetSecretValue` for a remote target, and `lambda:InvokeFunction` on the function for a [Lambda target](#lambda-function-targets); otherwise every call to the target fails.
 - The ids of the spaces that may use the server: the id in the space URL, `/space/<space id>`. Optionally the stage ids, which are the workflow's stage block ids (for example `requirements-analysis`). A stage id also covers every unit lane of that stage. Terraform does not check either kind of id; a mistyped id never matches.
 
 ### 1. Create the credential provider
@@ -111,13 +112,13 @@ mcp_gateway_custom_targets = {
 - `private_endpoint` takes the same `managed_vpc_resource` or `self_managed_lattice_resource` block as `aws_bedrockagentcore_gateway_target`.
 - The encoded allow rules must stay under 2 KB; Terraform refuses a larger set.
 
-Terraform creates one Gateway target per entry, lets it receive only the `x-aidlc-caller` request header, and gives the Gateway role exactly the permissions to fetch those providers' tokens or keys (`bedrock-agentcore:GetWorkloadAccessToken` on its workload identity; `GetResourceOauth2Token` or `GetResourceApiKey` on the providers, the `default` token vault and its workload identity, against all of which AgentCore authorizes the call; and `secretsmanager:GetSecretValue` on the provider secrets). The interceptor receives the allow rules only; the runtime learns only that customer targets exist.
+Terraform creates one Gateway target per entry, lets it receive only the `x-aidlc-caller` request header, and gives the Gateway role exactly the permissions to fetch those providers' tokens or keys (`bedrock-agentcore:GetWorkloadAccessToken` on its workload identity; `GetResourceOauth2Token` or `GetResourceApiKey` on the providers, the `default` token vault and its workload identity, against all of which AgentCore authorizes the call; and `secretsmanager:GetSecretValue` on the provider secrets). The interceptor receives the allow rules and the names of the Lambda targets; the runtime learns only that customer targets exist.
 
 ### 3. Deploy
 
 Have the MCP server and its authorization server ready before you apply. Creating a Gateway target lists the server's tools straight away, with a real token from the provider; if that fails, the target is `FAILED` and the apply fails. This tool synchronization runs as the identity applying Terraform, so the deployer also needs `bedrock-agentcore:GetResourceOauth2Token` (or `GetResourceApiKey`) on the provider.
 
-Apply with `deploy-terraform.sh` as usual. The `aidlc-gateway-tools` entry is written when a stage session starts on the updated runtime; sessions already running when the first target is added do not get it.
+Apply with `deploy-terraform.sh` as usual. The `aidlc-gateway-tools` entry is written when a stage session starts on the updated runtime; sessions already running when the first target is added do not get it. A [managed environment](managed-environments.md) revision keeps the runtime environment it was created with, so a revision created before the first customer target never gets it: build and publish a new revision, and create new intents on it. Once a revision has the entry, adding a Lambda target needs no new revision.
 
 The Gateway keeps the tool list it synchronized. When the server later adds or changes tools, synchronize the target again (and update `allow.tools` if you set it):
 
@@ -126,11 +127,81 @@ aws bedrock-agentcore-control synchronize-gateway-targets \
   --gateway-identifier <gateway id> --target-id-list <target id>
 ```
 
+### Lambda function targets
+
+A target can also be a Lambda function in the deployment's account, for a tool you write yourself or an adapter in front of a server the Gateway cannot authenticate to. A Lambda target needs no credential provider (step 1), and the Gateway does not list tools from it, so `synchronize-gateway-targets` (step 3) does not apply. Of the [contract](#contract-for-the-customer-mcp-server), the points about `Authorization`, `x-amz-bedrock-agentcore-identity-wat` and the Gateway's tool synchronization do not apply either; the rest does. Check [runtime support](#runtime-support) before you choose the function's language.
+
+Declare `lambda` instead of `endpoint` and `auth`. `tool_schema` is the tool list as a JSON string, which a variable file cannot read from a file, so generate a JSON variable file with the schema embedded. `deploy-terraform.sh` includes `<environment>.gateway.tfvars.json`, next to `<environment>.tfvars`, in the plan, and silently skips it when no file has that exact name: `<environment>` is your deployment's environment name (`dev` unless you chose another). For a [managed installation](../getting-started/setup.md#managed-installation) that directory is `~/.config/collaborative-ai-dlc/terraform/environments/` (under `$XDG_CONFIG_HOME` if you set it), and you apply with [`update --reapply`](../getting-started/setup.md#change-settings-on-a-managed-installation); for a manual installation it is `terraform/environments/` in the checkout, where git ignores `*.tfvars.json`. With `codekb-tool-schema.json` such as:
+
+```json
+[
+  {
+    "name": "find_component",
+    "description": "Find components of a space by name",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "query": { "type": "string" } },
+      "required": ["query"]
+    }
+  }
+]
+```
+
+generate the file for the `dev` environment with:
+
+```sh
+node -e '
+  const [schema, out] = process.argv.slice(1);
+  const vars = {
+    mcp_gateway_custom_targets: {
+      codekb: {
+        lambda: {
+          function_arn: "arn:aws:lambda:<region>:<account>:function:codekb-tools",
+          tool_schema: require("node:fs").readFileSync(schema, "utf8"),
+        },
+        allow: { project_ids: ["<space id>"] },
+      },
+    },
+  };
+  require("node:fs").writeFileSync(out, JSON.stringify(vars, null, 2) + "\n");
+' codekb-tool-schema.json ~/.config/collaborative-ai-dlc/terraform/environments/dev.gateway.tfvars.json
+```
+
+A variable set in both files takes its value from the JSON file, so declare every customer target in the same file. Terraform reads JSON strings literally: descriptions may contain `${...}` or `%{...}`.
+
+- The Gateway invokes the function with its own role: Terraform grants that role `lambda:InvokeFunction` on exactly the listed functions, and no AgentCore Identity permission. `private_endpoint` does not apply.
+- `tool_schema` is the function's tool list, a JSON array of `{ "name", "description", "inputSchema" }`; every tool needs a description, and `inputSchema` (and `outputSchema`, if set) is a schema of type `object`, whose properties may use `array`, `boolean`, `integer`, `number`, `object` and `string`, which Terraform publishes in the artifacts bucket for the Gateway. The Gateway does not list tools from a function, so update the schema and apply when the tools change.
+- The function receives the tool's arguments as the event. The Lambda context's client context carries, under `custom` (`Custom` in some runtimes; read both, as `lambda/mcp-tools/tool-gateway.js` does), `bedrockAgentCoreToolName` (`<target>___<tool>`) and `bedrockAgentCorePropagatedHeaders`. Depending on the runtime, `bedrockAgentCorePropagatedHeaders` is an object or its JSON text: parse it when it is a string, so the function keeps working if the encoding changes. In it, `x-aidlc-caller` is the JSON object described in the [contract](#contract-for-the-customer-mcp-server), encoded as base64url without padding.
+- Return an MCP tool result, `{ "content": [{ "type": "text", "text": "..." }], "isError": false }`, with `structuredContent` when the tool declares an `outputSchema`. Field names are exactly `content`, `isError`, `structuredContent` and `_meta`; an optional field may be omitted or `null`. The Gateway wraps the result in a text part, and the interceptor restores it, so it reaches the agent unchanged. A return value that is not a valid MCP tool result reaches the agent as that text, and an `isError` in it is lost.
+- Grant no other principal `lambda:InvokeFunction` on the function. The caller envelope is trustworthy only because the Gateway role is the one principal that can call it. Terraform also denies the agent runtime's role every IAM-authorized way to invoke the function (`Invoke`, `InvokeAsync`, an `AWS_IAM` function URL), for every version and alias, whatever the resource policy allows. Do not give the function a URL with `AuthType` `NONE`: IAM does not check it.
+- Terraform accepts a function in another account or Region. For a function in another account, its resource policy must also allow the Gateway role's ARN (`<project>-mcp-gateway-<environment>`, under `iam_role_path` if set), never the whole account or `*`, or every call is denied; whether any other principal can invoke it is then up to that account.
+- A function with SnapStart is invoked through a version or an alias: declare that qualified ARN.
+- Terraform publishes the schema in the artifacts bucket, which agent runtimes can read until `enforce_runtime_grants` is on: keep secrets out of tool names and descriptions.
+- Never point a target at one of the platform's own functions: the Gateway would invoke it with arguments the agent chooses.
+- The function's own permissions, network access and credentials for the systems it calls are yours to manage.
+
+### Runtime support
+
+The interceptor always propagates `x-aidlc-caller`, so the Gateway always adds `bedrockAgentCorePropagatedHeaders` to the client context, as a nested object. A Lambda runtime whose client reads the client context's `custom` map as strings only fails before the handler runs, on every call. The Gateway can send the field as a JSON string instead (the target's `propagatedHeadersEncoding = JSON_STRING`, see [AWS Lambda function targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-lambda.html)), but the Terraform AWS provider cannot set it yet, so those runtimes are not supported for now. The packaging (zip or container image) and the architecture (x86_64 or arm64) do not change this; what matters is the runtime interface client.
+
+| Runtime                                            | `bedrockAgentCorePropagatedHeaders` arrives as      | Supported                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Node.js                                            | object                                              | yes                                                                                                                                                                                                                                                                                                                      |
+| Python                                             | dict                                                | yes; decode `x-aidlc-caller` with padding added (`base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))`)                                                                                                                                                                                                                    |
+| Ruby                                               | Hash                                                | yes                                                                                                                                                                                                                                                                                                                      |
+| .NET (`Amazon.Lambda.RuntimeSupport`)              | JSON string                                         | yes; decode with `Base64Url` (.NET 9 or later, or the `Microsoft.Bcl.Memory` package) or translate `-_` and add the padding; the default serializer writes `Content`/`IsError`, so return camelCase names (`CamelCaseLambdaJsonSerializer` or `[JsonPropertyName]`), and name `_meta` with `[JsonPropertyName("_meta")]` |
+| Go (`aws-lambda-go` v1.54.0 or later)              | JSON string                                         | yes; decode with `base64.RawURLEncoding` and tag optional fields `omitempty`                                                                                                                                                                                                                                             |
+| Go (`aws-lambda-go` before v1.54.0)                | fails before the handler                            | no                                                                                                                                                                                                                                                                                                                       |
+| Java (managed runtimes, with or without SnapStart) | fails before the handler                            | no                                                                                                                                                                                                                                                                                                                       |
+| Rust (`lambda_runtime`)                            | fails before the handler                            | no                                                                                                                                                                                                                                                                                                                       |
+| Other custom runtimes                              | depends on how the client parses the client context | only if it accepts a nested object                                                                                                                                                                                                                                                                                       |
+
 ### 4. Verify
 
 1. `aws bedrock-agentcore-control list-gateway-targets --gateway-identifier <gateway id> --query 'items[].[name,targetId,status]'` lists the target as `READY`. Otherwise, `get-gateway-target` shows `statusReasons`. The Gateway is named `<project>-mcp-<environment>`.
-2. Run an intent in an allowed space and stage. The agent lists `<target>___<tool>` under `aidlc-gateway-tools`, the interceptor logs `mcp gateway request` with `decision=allow` for the target, and your server receives a valid token and an `x-aidlc-caller` header.
+2. Run an intent in an allowed space and stage. The agent lists `<target>___<tool>` under `aidlc-gateway-tools`, the interceptor logs `mcp gateway request` with `decision=allow` for the target, and your server receives a valid token (a Lambda target: the invocation) and an `x-aidlc-caller` header.
 3. From a space that is not in `project_ids`, the tool is not listed and a call is denied.
+4. For a Lambda target, the interceptor also logs `mcp gateway request` with `phase=RESPONSE`, `decision=unwrap` and `unwrapped=true` for each call it restored. A warning `mcp gateway result not unwrapped` (`unwrapped=false`) means the agent saw the Gateway's text: the function's return value was not a valid MCP tool result, or the function failed and the Gateway returned that as a result. If the Gateway answers with an error instead, the interceptor passes it through and logs neither line. In both cases check the function's own logs; if the handler never ran and the runtime failed to read the client context, the runtime is not [supported](#runtime-support).
 
 **Test** in the MCP server editors does not cover Gateway targets.
 
