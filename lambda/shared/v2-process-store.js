@@ -852,6 +852,12 @@ const createProcessStore = ({ ddb: client, tableName, clock, ids } = {}) => {
     startedBy,
     starterName,
     starterEmail,
+    // Who took the intent out of DRAFT. Only the Start route writes it, on
+    // the DRAFT -> CREATED write, whose status condition makes it once per
+    // intent; restart, rewind, repair and recompose take over `startedBy` (it
+    // names the run's git author) but never this. null REMOVEs it (a
+    // rolled-back first Start).
+    firstStartedBy,
     agentCli,
     credentialBinding,
     agentSandbox,
@@ -1025,6 +1031,17 @@ const createProcessStore = ({ ddb: client, tableName, clock, ids } = {}) => {
     if (starterEmail !== undefined) {
       sets.push('starterEmail = :sem');
       values[':sem'] = starterEmail;
+    }
+    if (firstStartedBy !== undefined) {
+      if (firstStartedBy === null) {
+        removes.push('firstStartedBy');
+      } else {
+        if (typeof firstStartedBy !== 'string' || !firstStartedBy) {
+          throw new Error('firstStartedBy must be a non-empty string or null');
+        }
+        sets.push('firstStartedBy = :fsb');
+        values[':fsb'] = firstStartedBy;
+      }
     }
     if (agentCli !== undefined) {
       if (agentCli !== null && typeof agentCli !== 'string') {
