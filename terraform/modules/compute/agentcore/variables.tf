@@ -367,7 +367,14 @@ variable "mcp_gateway_custom_targets" {
   validation {
     condition = alltrue([
       for t in values(var.mcp_gateway_custom_targets) :
-      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", t.lambda.function_arn)) &&
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:(\\$LATEST|[A-Za-z0-9_-]{1,128}))?$", t.lambda.function_arn))
+      if t.lambda != null
+    ])
+    error_message = "mcp_gateway_custom_targets lambda.function_arn must be a Lambda function ARN, optionally qualified with a version, an alias or $LATEST."
+  }
+  validation {
+    condition = alltrue([
+      for t in values(var.mcp_gateway_custom_targets) :
       # keys() only works on an object: a JSON object whose values are tools
       # would otherwise pass the loop below like an array.
       !can(keys(jsondecode(t.lambda.tool_schema))) &&
@@ -383,7 +390,7 @@ variable "mcp_gateway_custom_targets" {
       ]), false)
       if t.lambda != null
     ])
-    error_message = "mcp_gateway_custom_targets lambda.function_arn must be a Lambda function ARN (optionally qualified), and lambda.tool_schema a non-empty JSON array of tools, each with a name (letters, digits, _ and -, no ___), a description, and an inputSchema (and optional outputSchema) of type object."
+    error_message = "mcp_gateway_custom_targets lambda.tool_schema must be a non-empty JSON array of tools, each with a name (letters, digits, _ and -, no ___), a description, and an inputSchema (and optional outputSchema) of type object."
   }
   validation {
     # The ARN as returned by Create*CredentialProvider (`bedrock-agentcore`). It

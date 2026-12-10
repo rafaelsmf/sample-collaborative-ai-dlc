@@ -1231,3 +1231,22 @@ run "no_runtime_lambda_deny_without_lambda_targets" {
     error_message = "Without Lambda targets the runtime role gets no extra policy."
   }
 }
+
+run "rejects_lambda_arn_with_an_invalid_qualifier" {
+  command = plan
+  module {
+    source = "./modules/compute/agentcore"
+  }
+  variables {
+    mcp_gateway_custom_targets = {
+      codekb = {
+        lambda = {
+          function_arn = "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:a$b"
+          tool_schema  = "[{\"name\":\"get_stats\",\"description\":\"Stats\",\"inputSchema\":{\"type\":\"object\"}}]"
+        }
+        allow = { project_ids = ["p-1"] }
+      }
+    }
+  }
+  expect_failures = [var.mcp_gateway_custom_targets]
+}
