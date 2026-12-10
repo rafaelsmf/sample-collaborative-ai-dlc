@@ -10,7 +10,9 @@ import { createGatewayAuthorizer } from '../../shared/mcp/gateway-authorization.
 import {
   CUSTOMER_CALLER_HEADER,
   NO_CUSTOMER_CALLER,
+  GatewayCustomTargetsError,
   parseCustomTargets,
+  parseLambdaTargets,
 } from '../../shared/mcp/gateway-custom-targets.js';
 import { createGatewayInterceptor } from '../interceptor.js';
 
@@ -51,9 +53,15 @@ const REGISTRY = JSON.stringify({
   confluence: { projectIds: ['p-1'], stageIds: ['requirements-analysis'], tools: ['search'] },
   jira: { projectIds: ['p-1', 'p-2'], stageIds: null, tools: null },
   other: { projectIds: ['p-2'], stageIds: null, tools: null },
+  codekb: { projectIds: ['p-1'], stageIds: null, tools: null },
 });
 
-const setup = ({ stageState = 'RUNNING', registry = REGISTRY, customTargets } = {}) => {
+const setup = ({
+  stageState = 'RUNNING',
+  registry = REGISTRY,
+  customTargets,
+  lambdaTargets = 'codekb',
+} = {}) => {
   const store = {
     getExecution: vi.fn(async () => ({
       executionId: 'e-1',
@@ -88,6 +96,8 @@ const setup = ({ stageState = 'RUNNING', registry = REGISTRY, customTargets } = 
       processTable: 'proc',
       customTargets: customTargets ?? (() => parseCustomTargets(registry)),
     }),
+    lambdaTargets:
+      typeof lambdaTargets === 'function' ? lambdaTargets : () => parseLambdaTargets(lambdaTargets),
     audit,
   });
   return { handler, audit, store };
@@ -446,5 +456,242 @@ describe('MCP gateway interceptor — customer tools/list', () => {
     expect(output.mcp.transformedGatewayResponse.body.result.tools.map((t) => t.name)).toEqual([
       'aidlc___get_artifact',
     ]);
+  });
+});
+
+describe('MCP gateway interceptor — customer Lambda target results', () => {
+  // The Gateway serializes a Lambda target's return value into one text part.
+  const wrapped = (envelope) => ({
+    statusCode: 200,
+    body: {
+      jsonrpc: '2.0',
+      id: 7,
+      result: { content: [{ type: 'text', text: JSON.stringify(envelope) }] },
+    },
+  });
+  const respond = async (handler, name, gatewayResponse) => {
+    const output = await handler(
+      responseEvent(callBody(name), await headersFor(), gatewayResponse),
+      { awsRequestId: 'req-2' },
+    );
+    return output.mcp.transformedGatewayResponse;
+  };
+
+  it("restores a Lambda target's result whole: error flag, typed parts, structured content and metadata", async () => {
+    const { handler, audit } = setup();
+    const results = [
+      { content: [{ type: 'text', text: 'Space not found' }], isError: true },
+      {
+        content: [
+          { type: 'text', text: 'two hits' },
+          { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+          { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' },
+          { type: 'resource', resource: { uri: 'codekb://c/1', text: 'body' } },
+          { type: 'resource_link', uri: 'codekb://c/2', name: 'component' },
+        ],
+      },
+      {
+        content: [{ type: 'text', text: 'Found one component' }],
+        structuredContent: { components: ['space::stage-runner'] },
+        _meta: { source: 'codekb' },
+      },
+    ];
+    for (const result of results) {
+      const got = await respond(handler, 'codekb___find_component', wrapped(result));
+      expect(got).toEqual({ statusCode: 200, body: { jsonrpc: '2.0', id: 7, result } });
+    }
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'RESPONSE',
+        decision: 'unwrap',
+        target: 'codekb',
+        unwrapped: true,
+        tool: 'codekb___find_component',
+      }),
+    );
+  });
+
+  it('restores a result whose response body arrives as a JSON string', async () => {
+    const { handler } = setup();
+    const result = { content: [{ type: 'text', text: 'nope' }], isError: true };
+    const response = wrapped(result);
+    const got = await respond(handler, 'codekb___find_component', {
+      ...response,
+      body: JSON.stringify(response.body),
+    });
+    expect(got.body.result).toEqual(result);
+  });
+
+  it("returns a remote target's result as the server sent it, even when it looks wrapped", async () => {
+    const { handler, audit } = setup();
+    const response = wrapped({ content: [{ type: 'text', text: 'x' }], isError: true });
+    expect(await respond(handler, 'jira___get_issue', response)).toEqual(response);
+    expect(await respond(handler, 'aidlc___get_artifact', response)).toEqual(response);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('leaves a Lambda target result alone when its text is not an MCP tool result', async () => {
+    const { handler, audit } = setup();
+    const unchanged = [
+      {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: 7,
+          result: { content: [{ type: 'text', text: '{"answer":42}' }] },
+        },
+      },
+      {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: 7,
+          result: { content: [{ type: 'text', text: 'plain words' }] },
+        },
+      },
+      wrapped({ content: [{ type: 'text', text: 'x' }], isError: 'yes' }),
+      wrapped({ content: [{ text: 'no type' }] }),
+      wrapped({ content: [], structuredContent: ['not', 'an', 'object'] }),
+      wrapped({ isError: true }),
+      wrapped({ content: 'text' }),
+      wrapped({ content: [], _meta: 'not an object' }),
+      wrapped({ content: [{ type: 'text' }] }),
+      wrapped({ content: [{ type: 'image', data: 'x' }] }),
+      wrapped({ content: [{ type: 'audio', mimeType: 'audio/wav' }] }),
+      wrapped({ content: [{ type: 'resource', resource: { text: 'no uri' } }] }),
+      wrapped({ content: [{ type: 'resource_link', uri: 'file:///a' }] }),
+      wrapped({ content: [{ type: 'foo', text: 'x' }] }),
+      wrapped({ content: [{ type: 'constructor', text: 'x' }] }),
+      // Accepted by a shape check, refused by the proxy's MCP schema.
+      wrapped({ content: [{ type: 'resource', resource: { uri: 'codekb://c/1' } }] }),
+      wrapped({
+        content: [{ type: 'image', data: 'data:image/png;base64,AAAA', mimeType: 'image/png' }],
+      }),
+      wrapped({ content: [{ type: 'text', text: 'x', annotations: { priority: 5 } }] }),
+      wrapped({ content: [{ type: 'text', text: 'x', annotations: 'high' }] }),
+      {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: 7,
+          result: {
+            content: [
+              { type: 'text', text: JSON.stringify({ content: [] }) },
+              { type: 'text', text: 'second part' },
+            ],
+          },
+        },
+      },
+    ];
+    for (const response of unchanged) {
+      expect(await respond(handler, 'codekb___find_component', response)).toEqual(response);
+    }
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'unwrap', target: 'codekb', unwrapped: false }),
+    );
+  });
+
+  it('treats null optional fields as absent, so an error result stays an error', async () => {
+    const { handler } = setup();
+    const response = wrapped({
+      content: [
+        { type: 'text', text: 'Space not found', annotations: null, _meta: null },
+        { type: 'text', text: 'hint', annotations: { audience: null, priority: 0.5 } },
+        { type: 'resource', resource: { uri: 'codekb://c/1', text: 'body', mimeType: null } },
+        { type: 'resource_link', uri: 'codekb://c/2', name: 'component', description: null },
+      ],
+      isError: true,
+      structuredContent: null,
+      _meta: null,
+    });
+    expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
+      content: [
+        { type: 'text', text: 'Space not found' },
+        { type: 'text', text: 'hint', annotations: { priority: 0.5 } },
+        { type: 'resource', resource: { uri: 'codekb://c/1', text: 'body' } },
+        { type: 'resource_link', uri: 'codekb://c/2', name: 'component' },
+      ],
+      isError: true,
+    });
+  });
+
+  it("keeps nulls inside structured content, which is the tool's own data", async () => {
+    const { handler } = setup();
+    const result = {
+      content: [{ type: 'text', text: 'one match' }],
+      structuredContent: { owner: null, components: ['space::stage-runner'] },
+    };
+    expect(
+      (await respond(handler, 'codekb___find_component', wrapped(result))).body.result,
+    ).toEqual(result);
+  });
+
+  it('restores a result with isError null as a success', async () => {
+    const { handler } = setup();
+    const response = wrapped({ content: [{ type: 'text', text: 'ok' }], isError: null });
+    expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
+      content: [{ type: 'text', text: 'ok' }],
+    });
+  });
+
+  it('passes a REQUEST-time denial and a Gateway error through unchanged', async () => {
+    const { handler } = setup();
+    const denied = {
+      statusCode: 200,
+      body: { jsonrpc: '2.0', id: 7, error: { code: -32001, message: 'stage_not_active' } },
+    };
+    expect(await respond(handler, 'codekb___find_component', denied)).toEqual(denied);
+  });
+
+  it('touches no result without Lambda targets', async () => {
+    const { handler } = setup({ lambdaTargets: '' });
+    const response = wrapped({ content: [{ type: 'text', text: 'x' }], isError: true });
+    expect(await respond(handler, 'codekb___find_component', response)).toEqual(response);
+  });
+
+  it('denies every call before any target runs when the Lambda target list is malformed', async () => {
+    const { handler } = setup({
+      lambdaTargets: () => {
+        throw new GatewayCustomTargetsError('Custom MCP Lambda target list is invalid');
+      },
+    });
+    const headers = await headersFor();
+    for (const name of ['aidlc___get_artifact', 'jira___get_issue', 'codekb___find_component']) {
+      const output = await handler(requestEvent(callBody(name), headers));
+      expect(output.mcp.transformedGatewayRequest).toBeUndefined();
+      expect(denialOf(output)).toBe('authorization_error');
+    }
+    const got = await respond(handler, 'codekb___find_component', wrapped({ content: [] }));
+    expect(got.body.error.message).toBe('authorization_error');
+  });
+
+  it('keeps an error the Gateway flagged on the wrapped result', async () => {
+    const { handler } = setup();
+    const response = wrapped({ content: [{ type: 'text', text: 'partial' }] });
+    response.body.result.isError = true;
+    expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
+      content: [{ type: 'text', text: 'partial' }],
+      isError: true,
+    });
+  });
+
+  it('unwraps one level only: a restored result keeps the text the function returned', async () => {
+    const { handler } = setup();
+    const result = {
+      content: [
+        { type: 'text', text: JSON.stringify({ content: [{ type: 'text', text: 'deep' }] }) },
+      ],
+    };
+    expect(
+      (await respond(handler, 'codekb___find_component', wrapped(result))).body.result,
+    ).toEqual(result);
+  });
+
+  it('matches the Lambda target by exact name only', async () => {
+    const { handler } = setup();
+    const response = wrapped({ content: [{ type: 'text', text: 'x' }], isError: true });
+    for (const name of ['codekb2___find_component', 'codekb', 'xcodekb___find_component']) {
+      expect(await respond(handler, name, response)).toEqual(response);
+    }
   });
 });
