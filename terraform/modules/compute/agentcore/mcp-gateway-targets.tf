@@ -159,8 +159,10 @@ resource "aws_iam_role_policy" "mcp_gateway_custom_lambda_targets" {
 # The agent runtime never calls a customer function itself: the Gateway role is
 # the one principal the function trusts (it takes the caller from
 # x-aidlc-caller). This Deny holds in every runtime_mcp_credentials profile,
-# whatever the function's resource policy grants. Lambda matches qualifiers
-# strictly, so it covers the unqualified ARN and every version and alias.
+# whatever the function's resource policy grants, for every IAM-authorized way
+# to invoke it (Invoke, the legacy InvokeAsync, an AWS_IAM function URL).
+# Lambda matches qualifiers strictly, so it covers the unqualified ARN and
+# every version and alias.
 resource "aws_iam_role_policy" "agentcore_deny_custom_lambda_targets" {
   count = length(local.mcp_gateway_custom_lambda_targets) > 0 ? 1 : 0
 
@@ -171,7 +173,7 @@ resource "aws_iam_role_policy" "agentcore_deny_custom_lambda_targets" {
     Statement = [{
       Sid    = "DenyCustomTargetLambdas"
       Effect = "Deny"
-      Action = ["lambda:InvokeFunction"]
+      Action = ["lambda:InvokeAsync", "lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]
       Resource = sort(distinct(flatten([
         for arn in local.mcp_gateway_custom_lambda_function_arns : [arn, "${arn}:*"]
       ])))

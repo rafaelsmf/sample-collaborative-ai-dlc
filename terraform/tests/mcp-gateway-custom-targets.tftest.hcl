@@ -814,7 +814,7 @@ run "customer_lambda_target_behind_the_gateway" {
       jsondecode(aws_iam_role_policy.agentcore_deny_custom_lambda_targets[0].policy).Statement == [{
         Sid    = "DenyCustomTargetLambdas"
         Effect = "Deny"
-        Action = ["lambda:InvokeFunction"]
+        Action = ["lambda:InvokeAsync", "lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]
         Resource = [
           "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools",
           "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:*",
@@ -1205,18 +1205,28 @@ run "qualified_lambda_arn_is_denied_to_the_runtime_in_every_form" {
         }
         allow = { project_ids = ["p-1"] }
       }
+      codekb-latest = {
+        lambda = {
+          function_arn = "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:$LATEST"
+          tool_schema  = "[{\"name\":\"get_stats\",\"description\":\"Stats\",\"inputSchema\":{\"type\":\"object\"}}]"
+        }
+        allow = { project_ids = ["p-1"] }
+      }
     }
   }
 
   assert {
     condition = (
-      jsondecode(aws_iam_role_policy.mcp_gateway_custom_lambda_targets[0].policy).Statement[0].Resource == ["arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:live"] &&
+      jsondecode(aws_iam_role_policy.mcp_gateway_custom_lambda_targets[0].policy).Statement[0].Resource == [
+        "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:$LATEST",
+        "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:live",
+      ] &&
       jsondecode(aws_iam_role_policy.agentcore_deny_custom_lambda_targets[0].policy).Statement[0].Resource == [
         "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools",
         "arn:aws:lambda:eu-central-1:123456789012:function:codekb-tools:*",
       ]
     )
-    error_message = "The Gateway invokes the alias it names; the runtime is denied the function, every version and every alias."
+    error_message = "The Gateway invokes the qualifiers it names ($LATEST is accepted); the runtime is denied the function once, with every version and alias."
   }
 }
 
