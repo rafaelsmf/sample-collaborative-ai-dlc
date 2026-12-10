@@ -28,6 +28,7 @@ import {
   GatewayAccessDenied,
   splitQualifiedToolName,
 } from '../shared/mcp/gateway-authorization.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { encodeGatewayContext } from '../shared/mcp/gateway-context.js';
 import {
   CUSTOMER_CALLER_HEADER,
@@ -70,34 +71,40 @@ const denial = (id, reason) => ({
 
 // The MCP tool result a customer Lambda returns (contract in
 // docs/using-the-platform/customer-mcp-servers.md), restored whole so isError,
-// structuredContent and _meta reach the agent. Only a result the runtime
-// proxy's MCP schema accepts is restored: anything else stays the Gateway's
-// text, so the agent still sees what the function returned.
-const isString = (value) => typeof value === 'string';
-const CONTENT_PART = {
-  text: (part) => isString(part.text),
-  image: (part) => isString(part.data) && isString(part.mimeType),
-  audio: (part) => isString(part.data) && isString(part.mimeType),
-  resource: (part) => isPlainObject(part.resource) && isString(part.resource.uri),
-  resource_link: (part) => isString(part.uri) && isString(part.name),
-};
-const isContentPart = (part) =>
-  isPlainObject(part) && Object.hasOwn(CONTENT_PART, part.type) && CONTENT_PART[part.type](part);
+// structuredContent and _meta reach the agent. Only a result with a content
+// array that the runtime proxy's own schema (CallToolResultSchema,
+// lambda/agentcore/mcp/gateway-proxy.js) accepts is restored: anything else
+// stays the Gateway's text, so the agent still sees what the function returned.
+// The content array is checked here because the schema defaults it, which
+// would restore any JSON object as an empty result.
+// Serializers of typed languages (Go without omitempty, Rust Option::None)
+// write an absent optional field as null, which MCP does not allow: it is
+// dropped, so an error result still reaches the agent as an error.
+const RESULT_OPTIONAL_FIELDS = ['isError', 'structuredContent', '_meta'];
+const PART_OPTIONAL_FIELDS = ['annotations', '_meta'];
 
-const isToolResult = (value) =>
-  isPlainObject(value) &&
-  Array.isArray(value.content) &&
-  value.content.every(isContentPart) &&
-  (value.isError === undefined || typeof value.isError === 'boolean') &&
-  (value.structuredContent === undefined || isPlainObject(value.structuredContent)) &&
-  (value['_meta'] === undefined || isPlainObject(value['_meta']));
+const withoutNullFields = (value, fields) =>
+  Object.fromEntries(
+    Object.entries(value).filter(([key, field]) => !(field === null && fields.includes(key))),
+  );
+
+const toolResultFrom = (value) => {
+  if (!isPlainObject(value) || !Array.isArray(value.content)) return null;
+  const result = {
+    ...withoutNullFields(value, RESULT_OPTIONAL_FIELDS),
+    content: value.content.map((part) =>
+      isPlainObject(part) ? withoutNullFields(part, PART_OPTIONAL_FIELDS) : part,
+    ),
+  };
+  return CallToolResultSchema.safeParse(result).success ? result : null;
+};
 
 const unwrapLambdaTargetResult = (result) => {
   const part = Array.isArray(result?.content) && result.content.length === 1 && result.content[0];
   if (part?.type !== 'text' || typeof part.text !== 'string') return null;
   try {
     const inner = JSON.parse(part.text);
-    return isToolResult(inner) ? inner : null;
+    return toolResultFrom(inner);
   } catch {
     return null;
   }

@@ -562,6 +562,13 @@ describe('MCP gateway interceptor — customer Lambda target results', () => {
       wrapped({ content: [{ type: 'resource_link', uri: 'file:///a' }] }),
       wrapped({ content: [{ type: 'foo', text: 'x' }] }),
       wrapped({ content: [{ type: 'constructor', text: 'x' }] }),
+      // Accepted by a shape check, refused by the proxy's MCP schema.
+      wrapped({ content: [{ type: 'resource', resource: { uri: 'codekb://c/1' } }] }),
+      wrapped({
+        content: [{ type: 'image', data: 'data:image/png;base64,AAAA', mimeType: 'image/png' }],
+      }),
+      wrapped({ content: [{ type: 'text', text: 'x', annotations: { priority: 5 } }] }),
+      wrapped({ content: [{ type: 'text', text: 'x', annotations: 'high' }] }),
       {
         statusCode: 200,
         body: {
@@ -582,6 +589,28 @@ describe('MCP gateway interceptor — customer Lambda target results', () => {
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({ decision: 'unwrap', target: 'codekb', unwrapped: false }),
     );
+  });
+
+  it('treats null optional fields as absent, so an error result stays an error', async () => {
+    const { handler } = setup();
+    const response = wrapped({
+      content: [{ type: 'text', text: 'Space not found', annotations: null, _meta: null }],
+      isError: true,
+      structuredContent: null,
+      _meta: null,
+    });
+    expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
+      content: [{ type: 'text', text: 'Space not found' }],
+      isError: true,
+    });
+  });
+
+  it('restores a result with isError null as a success', async () => {
+    const { handler } = setup();
+    const response = wrapped({ content: [{ type: 'text', text: 'ok' }], isError: null });
+    expect((await respond(handler, 'codekb___find_component', response)).body.result).toEqual({
+      content: [{ type: 'text', text: 'ok' }],
+    });
   });
 
   it('passes a REQUEST-time denial and a Gateway error through unchanged', async () => {
