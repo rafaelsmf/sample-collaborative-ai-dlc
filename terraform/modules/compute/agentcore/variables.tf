@@ -286,7 +286,7 @@ variable "enable_engine_data" {
 
 variable "mcp_gateway_custom_targets" {
   description = <<-EOT
-    Customer MCP servers served behind the AgentCore Gateway (requires enable_mcp_gateway), each either a remote MCP server (endpoint + auth) or a Lambda function (lambda). The map key is the Gateway target name: agents see its tools as <name>___<tool>, and the allow rules below refer to it, so treat it as immutable; renaming creates a new target. The outbound credential comes from an AgentCore Identity credential provider created out of band (no secret in Terraform state) and is injected by the Gateway; the agent runtime never holds it.
+    Customer MCP servers served behind the AgentCore Gateway (requires enable_mcp_gateway), each either a remote MCP server (endpoint + auth) or a Lambda function (lambda). The map key is the Gateway target name: agents see its tools as <name>___<tool>, and the allow rules below refer to it, so treat it as immutable; renaming creates a new target. A remote target's outbound credential comes from an AgentCore Identity credential provider created out of band (no secret in Terraform state) and is injected by the Gateway; the agent runtime never holds it.
       endpoint                       Streamable HTTP MCP endpoint (https://). Requires auth; excludes lambda.
       lambda.function_arn            Lambda function the Gateway invokes with its own role (no auth). Excludes endpoint, auth and private_endpoint.
       lambda.tool_schema             JSON array of the function's tools: [{name, description, inputSchema}].

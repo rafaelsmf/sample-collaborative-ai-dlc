@@ -10,7 +10,8 @@
 # The credential providers and customer functions are created out of band and
 # referenced by ARN, so no customer secret is in Terraform state, in the
 # runtime or in the Lambdas.
-# The interceptor receives the allow rules only (names, spaces, stages, tools).
+# The interceptor receives the allow rules (names, spaces, stages, tools) and
+# the Lambda target names, never an endpoint, function ARN or credential.
 # Each target only accepts the x-aidlc-caller header the interceptor derives
 # from the signed grant (lambda/shared/mcp/gateway-custom-targets.js).
 # ---------------------------------------------------------------------------
