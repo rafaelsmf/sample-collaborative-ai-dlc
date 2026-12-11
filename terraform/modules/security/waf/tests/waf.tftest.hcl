@@ -16,9 +16,6 @@ run "preserve_application_request_sizes" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
 
   assert {
     condition = toset(flatten([
@@ -88,9 +85,6 @@ run "api_origin_verification" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
 
   assert {
     condition = alltrue([
@@ -155,9 +149,6 @@ run "waf_disabled" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
   variables {
     enabled = false
   }
@@ -174,9 +165,6 @@ run "block_write_body_content_exemption" {
   providers = {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
-  }
-  module {
-    source = "./modules/security/waf"
   }
 
   assert {
@@ -316,9 +304,6 @@ run "api_rate_limit_counts_per_ip_on_cloudfront" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
 
   assert {
     condition = one([
@@ -358,9 +343,6 @@ run "api_rate_limit_blocks_with_429" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
   variables {
     api_rate_limit        = 500
     api_rate_limit_action = "block"
@@ -394,9 +376,6 @@ run "rejects_api_rate_limit_below_waf_minimum" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
   variables {
     api_rate_limit = 9
   }
@@ -409,9 +388,6 @@ run "rejects_unknown_api_rate_limit_action" {
   providers = {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
-  }
-  module {
-    source = "./modules/security/waf"
   }
   variables {
     api_rate_limit_action = "captcha"
@@ -426,9 +402,6 @@ run "rejects_fractional_api_rate_limit" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  module {
-    source = "./modules/security/waf"
-  }
   variables {
     api_rate_limit = 10.5
   }
@@ -441,9 +414,6 @@ run "rejects_api_rate_limit_above_waf_maximum" {
   providers = {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
-  }
-  module {
-    source = "./modules/security/waf"
   }
   variables {
     api_rate_limit = 2000000001
