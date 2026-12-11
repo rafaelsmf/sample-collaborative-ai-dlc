@@ -18,17 +18,14 @@
 //
 // RESPONSE: tools/list is filtered with the same predicate tools/call enforces,
 // built-in and customer tools alike, re-derived from the original request
-// headers; pagination and every other result field are kept. A tools/call
-// result from a customer Lambda target, which the Gateway serializes into one
-// text part, is restored to the MCP result the function returned. A denial
-// produced at REQUEST time, and every other response, passes through unchanged.
+// headers; pagination and every other result field are kept. A denial produced at REQUEST
+// time, and every other method's response, passes through unchanged.
 import {
   AIDLC_TARGET,
   GATEWAY_DENIAL_CODE,
   GatewayAccessDenied,
   splitQualifiedToolName,
 } from '../shared/mcp/gateway-authorization.js';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { encodeGatewayContext } from '../shared/mcp/gateway-context.js';
 import {
   CUSTOMER_CALLER_HEADER,
@@ -69,48 +66,6 @@ const denial = (id, reason) => ({
   },
 });
 
-// The MCP tool result a customer Lambda returns (contract in
-// docs/using-the-platform/customer-mcp-servers.md), restored whole so isError,
-// structuredContent and _meta reach the agent. Only a result with a content
-// array that the runtime proxy's own schema (CallToolResultSchema,
-// lambda/agentcore/mcp/gateway-proxy.js) accepts is restored: anything else
-// stays the Gateway's text, so the agent still sees what the function returned.
-// The content array is checked here because the schema defaults it, which
-// would restore any JSON object as an empty result.
-// Serializers of typed languages (Go without omitempty, Rust Option::None)
-// write an absent optional field as null, which MCP does not allow: nulls are
-// dropped from the result, its parts and their annotations and embedded
-// resource, so an error result still reaches the agent as an error. Values
-// inside structuredContent are the tool's own data and are kept.
-const withoutNulls = (value) =>
-  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null));
-
-const partWithoutNulls = (part) => {
-  if (!isPlainObject(part)) return part;
-  const cleaned = withoutNulls(part);
-  for (const key of ['annotations', 'resource']) {
-    if (isPlainObject(cleaned[key])) cleaned[key] = withoutNulls(cleaned[key]);
-  }
-  return cleaned;
-};
-
-const toolResultFrom = (value) => {
-  if (!isPlainObject(value) || !Array.isArray(value.content)) return null;
-  const result = { ...withoutNulls(value), content: value.content.map(partWithoutNulls) };
-  return CallToolResultSchema.safeParse(result).success ? result : null;
-};
-
-const unwrapLambdaTargetResult = (result) => {
-  const part = Array.isArray(result?.content) && result.content.length === 1 && result.content[0];
-  if (part?.type !== 'text' || typeof part.text !== 'string') return null;
-  try {
-    const inner = JSON.parse(part.text);
-    return toolResultFrom(inner);
-  } catch {
-    return null;
-  }
-};
-
 const responseOutput = (response, body) => ({
   interceptorOutputVersion: INTERCEPTOR_VERSION,
   mcp: {
@@ -121,11 +76,7 @@ const responseOutput = (response, body) => ({
   },
 });
 
-export const createGatewayInterceptor = ({
-  authorizer,
-  lambdaTargets = () => new Set(),
-  audit = () => {},
-}) => {
+export const createGatewayInterceptor = ({ authorizer, audit = () => {} }) => {
   const onRequest = async (request, body) => {
     if (!isPlainObject(body) || typeof body.method !== 'string') {
       throw new GatewayAccessDenied('invalid_request');
@@ -138,9 +89,6 @@ export const createGatewayInterceptor = ({
         throw new GatewayAccessDenied('missing_tool_name');
       }
     }
-    // A malformed Lambda target list denies here, before any target runs, not
-    // only when a result comes back.
-    lambdaTargets();
     const authorized = await authorizer.authorize(request.headers, { qualifiedTool });
     const customerTarget = Boolean(authorized.target) && authorized.target !== AIDLC_TARGET;
     let headers;
@@ -169,36 +117,8 @@ export const createGatewayInterceptor = ({
     };
   };
 
-  // Only the result of a target named in the Lambda list is touched; a remote
-  // MCP server's result is returned as it sent it.
-  const onCallResponse = (body, response, responseBody) => {
-    const { target } = splitQualifiedToolName(body.params?.name);
-    if (!lambdaTargets().has(target)) return null;
-    const restored = unwrapLambdaTargetResult(responseBody.result);
-    return {
-      record: { decision: 'unwrap', target, unwrapped: restored !== null },
-      output: restored
-        ? responseOutput(response, {
-            ...responseBody,
-            // An error the Gateway flagged stays an error.
-            result:
-              responseBody.result.isError === true ? { ...restored, isError: true } : restored,
-          })
-        : responseOutput(response, response.body),
-    };
-  };
-
   const onResponse = async (request, body, response) => {
     const responseBody = parseBody(response?.body);
-    if (
-      isPlainObject(response) &&
-      body?.method === 'tools/call' &&
-      isPlainObject(responseBody) &&
-      responseBody.error === undefined
-    ) {
-      const unwrapped = onCallResponse(body, response, responseBody);
-      if (unwrapped) return unwrapped;
-    }
     const tools = responseBody?.result?.tools;
     if (
       !isPlainObject(response) ||

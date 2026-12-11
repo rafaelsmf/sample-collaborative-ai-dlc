@@ -6,10 +6,7 @@ import { createProcessStore } from '../shared/v2-process-store.js';
 import { kmsPublicKeyResolver, verifyGatewayGrant } from '../shared/gateway-grant.js';
 import { gatewayGrantRetirementCheckFromEnv } from '../shared/gateway-grant-retirement.js';
 import { createGatewayAuthorizer } from '../shared/mcp/gateway-authorization.js';
-import {
-  customTargetsFromEnv,
-  lambdaTargetsFromEnv,
-} from '../shared/mcp/gateway-custom-targets.js';
+import { customTargetsFromEnv } from '../shared/mcp/gateway-custom-targets.js';
 import { createGatewayInterceptor } from './interceptor.js';
 
 const logger = new Logger({ persistentKeys: { component: 'mcp-interceptor' } });
@@ -26,8 +23,6 @@ const isRetired = gatewayGrantRetirementCheckFromEnv({ ddb });
 // denies requests instead of failing the Lambda's initialization.
 let customTargets;
 const loadCustomTargets = () => (customTargets ??= customTargetsFromEnv(process.env));
-let lambdaTargets;
-const loadLambdaTargets = () => (lambdaTargets ??= lambdaTargetsFromEnv(process.env));
 
 export const handler = createGatewayInterceptor({
   authorizer: createGatewayAuthorizer({
@@ -38,11 +33,8 @@ export const handler = createGatewayInterceptor({
     processTable: process.env.V2_PROCESS_TABLE,
     customTargets: loadCustomTargets,
   }),
-  lambdaTargets: loadLambdaTargets,
-  audit: (record) => {
-    if (record.decision === 'deny') logger.warn('mcp gateway request denied', record);
-    // A Lambda target result that is not an MCP tool result breaks the contract.
-    else if (record.unwrapped === false) logger.warn('mcp gateway result not unwrapped', record);
-    else logger.info('mcp gateway request', record);
-  },
+  audit: (record) =>
+    record.decision === 'deny'
+      ? logger.warn('mcp gateway request denied', record)
+      : logger.info('mcp gateway request', record),
 });

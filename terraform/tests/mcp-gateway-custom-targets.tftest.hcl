@@ -839,17 +839,17 @@ run "customer_lambda_target_behind_the_gateway" {
   }
   assert {
     condition = (
-      local.mcp_interceptor_custom_targets_env.MCP_GATEWAY_LAMBDA_TARGETS == "codekb" &&
-      !strcontains(local.mcp_interceptor_custom_targets_env.MCP_GATEWAY_LAMBDA_TARGETS, "arn:aws:lambda")
+      join(",", keys(local.mcp_interceptor_custom_targets_env)) == "MCP_GATEWAY_CUSTOM_TARGETS" &&
+      !strcontains(local.mcp_interceptor_custom_targets_env.MCP_GATEWAY_CUSTOM_TARGETS, "arn:aws:lambda")
     )
-    error_message = "The interceptor learns the Lambda target names, to unwrap their results, and never their function ARNs."
+    error_message = "The interceptor gets the allow rules of a Lambda target like any customer target, and never its function ARN."
   }
   assert {
     condition = (
       !contains(keys(output.runtime_environment_variables), "AIDLC_MCP_GATEWAY_LAMBDA_TARGETS") &&
       !anytrue([for v in values(output.runtime_environment_variables) : strcontains(v, "arn:aws:lambda:eu-central-1:123456789012:function:codekb")])
     )
-    error_message = "The runtime needs nothing for a Lambda target: results are unwrapped by the interceptor, so managed environment revisions built earlier see them unwrapped too."
+    error_message = "The runtime needs nothing for a Lambda target: the Gateway returns the function's MCP tool result, so managed environment revisions built earlier serve it too."
   }
 }
 

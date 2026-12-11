@@ -106,27 +106,6 @@ export const parseCustomTargets = (raw) => {
 export const customTargetsFromEnv = (env = process.env) =>
   parseCustomTargets(env[CUSTOM_TARGETS_ENV]);
 
-// Names of the customer targets that are Lambda functions, comma-separated
-// (Terraform writes it beside the registry). Their results reach the
-// interceptor wrapped in a text part, which it unwraps. Malformed throws, like
-// the registry.
-export const LAMBDA_TARGETS_ENV = 'MCP_GATEWAY_LAMBDA_TARGETS';
-
-export const parseLambdaTargets = (raw) => {
-  if (raw === undefined || raw === null || raw === '') return new Set();
-  const names = typeof raw === 'string' ? raw.split(',') : [];
-  if (
-    names.length === 0 ||
-    names.some((name) => !CUSTOM_TARGET_NAME.test(name) || RESERVED_TARGET_NAMES.has(name))
-  ) {
-    throw new GatewayCustomTargetsError('Custom MCP Lambda target list is invalid');
-  }
-  return Object.freeze(new Set(names));
-};
-
-export const lambdaTargetsFromEnv = (env = process.env) =>
-  parseLambdaTargets(env[LAMBDA_TARGETS_ENV]);
-
 // The one predicate for customer tools, shared by tools/call enforcement and
 // tools/list filtering. `grant` is the verified grant.
 export const customToolAllowed = (targets, grant, target, tool) => {
