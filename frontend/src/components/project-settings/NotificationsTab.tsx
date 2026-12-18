@@ -310,7 +310,7 @@ function SpaceNotifications({ projectId, canEdit }: Props) {
                   className="mt-2 text-xs text-destructive empty:mt-0"
                 >
                   {showsDestinationError(channel) &&
-                    `Enter a valid destination for ${channel.label}.`}
+                    `Enter the ${channel.destination.label}, for example ${channel.destination.placeholder}.`}
                 </p>
               </div>
             </div>

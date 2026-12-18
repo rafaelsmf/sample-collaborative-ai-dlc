@@ -404,19 +404,20 @@ export const notificationChannels = createNotificationChannelRegistry([
     },
   },
   // A Space Owner can choose a channel once a platform administrator set the
-  // bot up. A person cannot link an account yet, so the channel is not
-  // offered for personal notifications.
+  // bot up. A person can choose Teams once they connected their Microsoft
+  // account (linkedTeamsAccount in notification-settings.js). It is not
+  // selected for them by default: they choose it in their settings.
   {
     id: TEAMS_CHANNEL,
     label: 'Microsoft Teams',
     description: 'Microsoft Teams bot used for notifications.',
-    personalDelivery: false,
+    personalDelivery: true,
     // Channel IDs end in @thread.tacv2, or in @thread.skype for channels of
     // older teams; the Microsoft Graph reference shows both forms.
     spaceDestination: {
       label: 'Microsoft Teams channel ID',
       description:
-        'Delivery to Teams is not available yet. In Teams, open the channel menu and select Get link to channel. Copy the part of the link that begins with 19: and ends with @thread.tacv2 (or @thread.skype in older teams). Replace %3A with : and %40 with @. Use the ID, not the link or the channel name.',
+        'In Teams, open the channel menu and select Get link to channel. Copy the part of the link that begins with 19: and ends with @thread.tacv2 (or @thread.skype in older teams). Replace %3A with : and %40 with @. Use the ID, not the link or the channel name.',
       placeholder: '19:abc123@thread.tacv2',
       pattern: '^19:[A-Za-z0-9_\\-]{1,128}@thread\\.(tacv2|skype)$',
     },

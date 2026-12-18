@@ -259,7 +259,7 @@ describe('space notifications', () => {
   });
 
   describe('a destination that is not valid', () => {
-    const error = () => screen.queryByText('Enter a valid destination for Slack.');
+    const error = () => screen.queryByText('Enter the Slack channel ID, for example C0123456789.');
     const renderTab = async () => {
       configure('');
       render(<NotificationsTab projectId="one" canEdit />);
@@ -288,7 +288,7 @@ describe('space notifications', () => {
       expect(error()).toHaveAttribute('aria-live', 'polite');
       expect(channelField()).toBeInvalid();
       expect(channelField()).toHaveAccessibleDescription(
-        'Copy the channel ID from Slack. Enter a valid destination for Slack.',
+        'Copy the channel ID from Slack. Enter the Slack channel ID, for example C0123456789.',
       );
     });
 
@@ -327,7 +327,9 @@ describe('space notifications', () => {
     render(<NotificationsTab projectId="one" canEdit />);
     await ready();
 
-    expect(screen.getByText('Enter a valid destination for Slack.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Enter the Slack channel ID, for example C0123456789.'),
+    ).toBeInTheDocument();
     expect(channelField()).toBeInvalid();
   });
 
@@ -586,7 +588,9 @@ describe('the Microsoft Teams channel of a space', () => {
     await user.type(field, 'https://teams.microsoft.com/l/channel/19%3Aabc%40thread.tacv2/General');
     await user.tab();
     expect(field).toHaveAccessibleDescription(
-      expect.stringContaining('Enter a valid destination for Microsoft Teams.'),
+      expect.stringContaining(
+        'Enter the Microsoft Teams channel ID, for example 19:abc123@thread.tacv2.',
+      ),
     );
     expect(save).toBeDisabled();
 
